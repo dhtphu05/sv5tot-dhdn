@@ -678,6 +678,7 @@ export const SchoolBackofficeViews: React.FC<SchoolBackofficeViewsProps> = ({
         seasonCode={activeSeasonCode}
         activeRouteId={activeRouteId}
         recQueue={recQueue}
+        schoolWorkspaces={schoolWorkspaces}
         recTab={recTab}
         onSetRecTab={setRecTab}
         searchQuery={searchQuery}

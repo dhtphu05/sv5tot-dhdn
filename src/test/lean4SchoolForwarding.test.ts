@@ -417,9 +417,10 @@ describe('5TOT ĐHĐN — LEAN-4 Production Lean School Review Suite (SF01–SF4
         });
       const schoolApp = createApplication('APP-TEST-SCHOOL-OUTCOME');
       const cityApp = createApplication('APP-TEST-CITY-OUTCOME');
+      const completedApp = createApplication('APP-TEST-COMPLETED-OUTCOME');
       const createWorkspace = (
         applicationId: string,
-        reviewStage: 'SCHOOL' | 'CITY',
+        reviewStage: NonNullable<ApplicationReviewWorkspaceState['reviewStage']>,
       ): ApplicationReviewWorkspaceState => ({
         applicationId,
         reviewStage,
@@ -446,10 +447,11 @@ describe('5TOT ĐHĐN — LEAN-4 Production Lean School Review Suite (SF01–SF4
       });
       const noop = () => {};
       const props = {
-        applications: [schoolApp, cityApp],
+        applications: [schoolApp, cityApp, completedApp],
         schoolWorkspaces: {
           [schoolApp.applicationId]: createWorkspace(schoolApp.applicationId, 'SCHOOL'),
           [cityApp.applicationId]: createWorkspace(cityApp.applicationId, 'CITY'),
+          [completedApp.applicationId]: createWorkspace(completedApp.applicationId, 'COMPLETED'),
         },
         searchQuery: '',
         onSetSearchQuery: noop,
@@ -471,6 +473,7 @@ describe('5TOT ĐHĐN — LEAN-4 Production Lean School Review Suite (SF01–SF4
 
       assert.match(markup, /APP-TEST-SCHOOL-OUTCOME/);
       assert.doesNotMatch(markup, /APP-TEST-CITY-OUTCOME/);
+      assert.doesNotMatch(markup, /APP-TEST-COMPLETED-OUTCOME/);
     });
 
     test('SF15: Criteria names correspond to standard 5 Good Student standards', () => {

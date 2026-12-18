@@ -18,9 +18,9 @@ import {
 } from '../../staff/schoolReviewTypes';
 import {
   SchoolRecommendationQueue,
-  getApplicationCriteriaSummary,
   getApplicationSchoolReviewUnitId,
 } from '../../staff/schoolSelectors';
+import type { ApplicationReviewWorkspaceState } from '../../staff/reviewTypes';
 import { SchoolBatchHeader } from '../../widgets/school-backoffice/SchoolBatchHeader';
 import { SchoolForwardedSummaryBanner } from '../../widgets/school-backoffice/SchoolForwardedSummaryBanner';
 import { SchoolDecisionDocumentSection } from '../../widgets/school-backoffice/SchoolDecisionDocumentSection';
@@ -42,6 +42,7 @@ export interface SchoolRecommendationForwardingPageProps {
   seasonCode?: string;
   activeRouteId: StaffRouteId;
   recQueue: SchoolRecommendationQueue;
+  schoolWorkspaces: Record<string, ApplicationReviewWorkspaceState>;
   recTab?: 'pending' | 'recommended' | 'not_recommended' | 'forwarded';
   onSetRecTab?: (
     tab: 'pending' | 'recommended' | 'not_recommended' | 'forwarded'
@@ -76,6 +77,7 @@ export const SchoolRecommendationForwardingPage: React.FC<
   seasonCode = '2025–2026',
   activeRouteId,
   recQueue,
+  schoolWorkspaces,
   recTab: _externalRecTab,
   onSetRecTab: _externalOnSetRecTab,
   searchQuery: externalSearchQuery,
@@ -268,18 +270,8 @@ export const SchoolRecommendationForwardingPage: React.FC<
     }
   };
 
-  const handleSelectAllPassing5 = (allApps: StaffApplicationRecord[]) => {
+  const handleSelectAllPassing5 = (passing5Apps: StaffApplicationRecord[]) => {
     if (batchStatus === 'FORWARDED') return;
-    const passing5Apps = allApps.filter((app) => {
-      const summary = getApplicationCriteriaSummary(app);
-      const isAlreadyForwarded =
-        app.schoolPreliminaryStatus === 'forwarded_to_city' ||
-        app.schoolReviewSummary?.isForwardedToCity;
-      const hasOpenSupplement =
-        app.supplementSummary?.activeStatus === 'waiting_student';
-      return summary.allPassed && !isAlreadyForwarded && !hasOpenSupplement;
-    });
-
     const passing5Ids = passing5Apps.map((a) => a.applicationId);
     setSelectedAppIds((prev) => {
       const next = [...prev];
@@ -541,6 +533,7 @@ export const SchoolRecommendationForwardingPage: React.FC<
       {/* 3. Single Unified Application Table with Checkbox Selection (LEAN-4.1) */}
       <SchoolForwardingTable
         applications={allUnitApplications}
+        schoolWorkspaces={schoolWorkspaces}
         searchQuery={searchQuery}
         onSetSearchQuery={onSetSearchQuery}
         institutionFilter={institutionFilter}

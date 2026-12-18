@@ -21,6 +21,7 @@ import {
   CheckCheck,
 } from 'lucide-react';
 import { StaffApplicationRecord } from '../../staff/types';
+import type { ApplicationReviewWorkspaceState } from '../../staff/reviewTypes';
 import {
   getApplicationCriteriaSummary,
   CompactCriterionOutcome,
@@ -37,6 +38,7 @@ export type ForwardingStatusFilter =
 
 export interface SchoolForwardingTableProps {
   applications: StaffApplicationRecord[];
+  schoolWorkspaces: Record<string, ApplicationReviewWorkspaceState>;
   searchQuery: string;
   onSetSearchQuery: (q: string) => void;
   institutionFilter: string;
@@ -58,6 +60,7 @@ export interface SchoolForwardingTableProps {
 
 export const SchoolForwardingTable: React.FC<SchoolForwardingTableProps> = ({
   applications,
+  schoolWorkspaces,
   searchQuery,
   onSetSearchQuery,
   institutionFilter,
@@ -80,10 +83,18 @@ export const SchoolForwardingTable: React.FC<SchoolForwardingTableProps> = ({
   const criteriaSummaryMap = useMemo(() => {
     const map = new Map<string, ReturnType<typeof getApplicationCriteriaSummary>>();
     for (const app of applications) {
-      map.set(app.applicationId, getApplicationCriteriaSummary(app));
+      const workspace = schoolWorkspaces[app.applicationId];
+      const schoolWorkspace =
+        workspace?.reviewStage && workspace.reviewStage !== 'SCHOOL'
+          ? undefined
+          : workspace;
+      map.set(
+        app.applicationId,
+        getApplicationCriteriaSummary(app, schoolWorkspace)
+      );
     }
     return map;
-  }, [applications]);
+  }, [applications, schoolWorkspaces]);
 
   // Filter application list based on search, institution, and status filter
   const filteredList = useMemo(() => {
@@ -155,6 +166,12 @@ export const SchoolForwardingTable: React.FC<SchoolForwardingTableProps> = ({
       return !isAlreadyForwarded && !hasOpenSupplement;
     });
   }, [filteredList, batchStatus]);
+
+  const selectablePassing5 = selectableAppsInView.filter(
+    (app) =>
+      criteriaSummaryMap.get(app.applicationId)?.allPassed &&
+      !selectedAppIds.includes(app.applicationId)
+  );
 
   const allSelectableSelected =
     selectableAppsInView.length > 0 &&
@@ -345,7 +362,8 @@ export const SchoolForwardingTable: React.FC<SchoolForwardingTableProps> = ({
                 variant="quiet"
                 size="sm"
                 iconLeading={<CheckCheck size={13} className="text-[#16A34A]" />}
-                onClick={() => onSelectAllPassing5(applications)}
+                disabled={selectablePassing5.length === 0}
+                onClick={() => onSelectAllPassing5(selectablePassing5)}
               >
                 Chọn tất cả đạt 5/5
               </Button>
