@@ -69,6 +69,8 @@ export interface StaffPortalPageProps {
   staffRouteId: StaffRouteId;
   setStaffRouteId: React.Dispatch<React.SetStateAction<StaffRouteId>>;
   selectedStaffAppId: string;
+  schoolQueueStatus: 'loading' | 'ready' | 'error' | null;
+  schoolReviewStatus: 'loading' | 'ready' | 'error' | null;
   scenarioResetKey: number;
   prototypeScenarioId: PrototypeScenarioId;
   activeOfficerScenarioId: OfficerDemoScenarioId;
@@ -293,6 +295,8 @@ export const StaffPortalPage: React.FC<StaffPortalPageProps> = ({
   staffRouteId,
   setStaffRouteId,
   selectedStaffAppId,
+  schoolQueueStatus,
+  schoolReviewStatus,
   scenarioResetKey,
   prototypeScenarioId,
   activeOfficerScenarioId,
@@ -512,6 +516,24 @@ export const StaffPortalPage: React.FC<StaffPortalPageProps> = ({
               updateBrowserUrl('/staff/results');
             }}
           />
+        ) : staffRouteId === 'application_review' && schoolReviewStatus && schoolReviewStatus !== 'ready' ? (
+          <div className="p-8">
+            <p role={schoolReviewStatus === 'error' ? 'alert' : 'status'}>
+              {schoolReviewStatus === 'error'
+                ? 'Không tải được chi tiết hồ sơ.'
+                : 'Đang tải hồ sơ và minh chứng…'}
+            </p>
+            <button
+              type="button"
+              className="mt-3 font-semibold text-[#0D78AE] underline"
+              onClick={() => {
+                setStaffRouteId('school_applications');
+                updateBrowserUrl('/staff/school/applications');
+              }}
+            >
+              Quay lại hồ sơ sơ tuyển
+            </button>
+          </div>
         ) : staffRouteId === 'application_review' ? (
           <OfficerReviewWorkspace
             key={`${selectedStaffAppId}-${activeOfficerScenarioId}-${scenarioResetKey}`}
@@ -542,6 +564,13 @@ export const StaffPortalPage: React.FC<StaffPortalPageProps> = ({
             schoolReviewUnitName={staffUser.unitLabel || 'Đại học Đà Nẵng'}
             onMutateWorkspaceState={handleMutateOfficerWorkspace}
           />
+        ) : staffUser.primaryRole === 'SCHOOL_OFFICER' &&
+          schoolQueueStatus && schoolQueueStatus !== 'ready' ? (
+          <p className="p-8" role={schoolQueueStatus === 'error' ? 'alert' : 'status'}>
+            {schoolQueueStatus === 'error'
+              ? 'Không tải được danh sách hồ sơ sơ tuyển. Vui lòng tải lại trang.'
+              : 'Đang tải danh sách hồ sơ sơ tuyển…'}
+          </p>
         ) : staffUser.primaryRole === 'SCHOOL_OFFICER' ? (
           <SchoolBackofficeViews
             currentUser={staffUser}

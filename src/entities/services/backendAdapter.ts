@@ -243,8 +243,11 @@ export const backendServicesAdapter: DomainServicesBundle = {
   },
 
   schoolReview: {
-    async listSchoolQueue(unitId) {
-      const query = unitId ? `?unitId=${encodeURIComponent(unitId)}` : '';
+    async listSchoolQueue(unitId, view) {
+      const params = new URLSearchParams();
+      if (unitId) params.set('unitId', unitId);
+      if (view) params.set('view', view);
+      const query = params.size ? `?${params}` : '';
       const res = await apiRequest<{ success: boolean; data: StaffApplicationRecord[] }>(
         `/api/v2/portal/school-review/applications${query}`
       );

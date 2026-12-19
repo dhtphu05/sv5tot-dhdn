@@ -45,6 +45,7 @@ import {
 } from '../../staff/fixtures/committeeFixtures';
 import { isApplicationForwardedToCityScope } from '../../staff/committeeSelectors';
 import { SchoolForwardingRecommendation } from '../../staff/schoolReviewTypes';
+import { isApplicationInSchoolScope } from '../../staff/schoolSelectors';
 import {
   getAllCollectiveApplications,
   publishCollectiveResult,
@@ -83,6 +84,7 @@ import { apiRequest } from '../../shared/api/httpClient';
 import { hydrateWhiteBirdStore } from '../../components/white-bird/whiteBirdStore';
 
 const HERO_STAFF_APP_ID = 'APP-2026-DN-102220123';
+type SchoolLoadStatus = 'loading' | 'ready' | 'error';
 
 const CANONICAL_CRITERIA_META: Array<{
   criterionId: 'ethics' | 'academic' | 'physical' | 'volunteer' | 'integration';
@@ -264,7 +266,7 @@ export function useStaffWorkflowCoordination({
   );
 
   useEffect(() => {
-    if (!isActive) return;
+    if (!isActive || (isBackendMode() && staffUser.primaryRole === 'SCHOOL_OFFICER')) return;
     if (staffUser && (staffUser.primaryRole === 'SCHOOL_OFFICER' || staffUser.primaryRole === 'CITY_OFFICER')) {
       const current = getApiActorContext();
       if (!current || current.userId !== staffUser.id) {
@@ -281,6 +283,12 @@ export function useStaffWorkflowCoordination({
   }, [staffUser, isActive]);
   const [staffRouteId, setStaffRouteId] =
     useState<StaffRouteId>(initialStaffRouteId);
+  const isBackendSchoolOfficer = isBackendMode() && staffUser.primaryRole === 'SCHOOL_OFFICER';
+  const [schoolQueueStatus, setSchoolQueueStatus] = useState<SchoolLoadStatus>('loading');
+  const [schoolDetailStatus, setSchoolDetailStatus] = useState<{
+    applicationId: string;
+    status: SchoolLoadStatus;
+  } | null>(null);
   const [activeOfficerScenarioId, setActiveOfficerScenarioId] =
     useState<OfficerDemoScenarioId>(initialOfficerScenarioId);
   const [activeCommitteeScenarioId, setActiveCommitteeScenarioId] =
@@ -436,16 +444,27 @@ export function useStaffWorkflowCoordination({
     let cancelled = false;
     const services = resolveDomainServices();
 
-    services.individual
-      .listApplications()
+    if (isBackendSchoolOfficer) {
+      setSchoolQueueStatus((status) => status === 'ready' ? status : 'loading');
+    }
+    const listRequest = isBackendSchoolOfficer
+      ? services.schoolReview.listSchoolQueue(staffUser.schoolReviewUnitId, 'summary')
+      : services.individual.listApplications();
+
+    listRequest
       .then(async (rawRecords) => {
-        if (cancelled || !Array.isArray(rawRecords)) return;
+        if (cancelled) return;
+        if (!Array.isArray(rawRecords)) {
+          if (isBackendSchoolOfficer) setSchoolQueueStatus('error');
+          return;
+        }
         const records = rawRecords.map((rec) => ({
           ...rec,
           criteriaReview: normalizeCriteriaReviewArray(rec.criteriaReview),
         }));
         setStaffApplications(records);
         savePersistedStaffApplications(records);
+        if (isBackendSchoolOfficer) setSchoolQueueStatus('ready');
 
         const backendWorkspaces: Record<string, ApplicationReviewWorkspaceState> =
           {};
@@ -541,17 +560,21 @@ export function useStaffWorkflowCoordination({
           return nextCases;
         });
 
-        if (records.length > 0) {
-          setSelectedStaffAppId((prev) =>
-            records.some((r) => r.applicationId === prev)
-              ? prev
-              : records[0].applicationId
-          );
-        } else {
-          setSelectedStaffAppId('');
-          setOfficerStudentAppMap({});
-          savePersistedOfficerStudentApps({});
+        if (!isBackendSchoolOfficer || staffRouteId !== 'application_review') {
+          if (records.length > 0) {
+            setSelectedStaffAppId((prev) =>
+              records.some((r) => r.applicationId === prev)
+                ? prev
+                : records[0].applicationId
+            );
+          } else {
+            setSelectedStaffAppId('');
+            setOfficerStudentAppMap({});
+            savePersistedOfficerStudentApps({});
+          }
         }
+
+        if (isBackendSchoolOfficer) return;
 
         const fetchedStudentMap: Record<string, StudentApplicationData> = {
           ...inlineStudentApps,
@@ -588,7 +611,9 @@ export function useStaffWorkflowCoordination({
           });
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled && isBackendSchoolOfficer) setSchoolQueueStatus('error');
+      });
 
     services.collective
       .listApplications()
@@ -610,7 +635,58 @@ export function useStaffWorkflowCoordination({
     staffUser.primaryRole,
     staffUser.schoolReviewUnitId,
     staffRouteId,
+    isBackendSchoolOfficer,
   ]);
+
+  const canLoadSchoolDetail = schoolQueueStatus === 'ready' && staffApplications.some(
+    (application) =>
+      application.applicationId === selectedStaffAppId &&
+      isApplicationInSchoolScope(staffUser, application)
+  );
+
+  useEffect(() => {
+    if (!isActive || !isBackendSchoolOfficer || staffRouteId !== 'application_review' ||
+        !selectedStaffAppId || !canLoadSchoolDetail) return;
+    let cancelled = false;
+    setSchoolDetailStatus({ applicationId: selectedStaffAppId, status: 'loading' });
+    resolveDomainServices().individual.getStudentApplication(selectedStaffAppId)
+      .then((studentApp) => {
+        if (cancelled) return;
+        if (studentApp?.applicationId !== selectedStaffAppId) {
+          setSchoolDetailStatus({ applicationId: selectedStaffAppId, status: 'error' });
+          return;
+        }
+        setOfficerStudentAppMap((prev) => {
+          const next = {
+            ...prev,
+            [selectedStaffAppId]: {
+              ...studentApp,
+              criteria: buildCriteriaFromDefinitions(studentApp.criteria),
+            },
+          };
+          savePersistedOfficerStudentApps(next);
+          return next;
+        });
+        setSchoolDetailStatus({ applicationId: selectedStaffAppId, status: 'ready' });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSchoolDetailStatus({ applicationId: selectedStaffAppId, status: 'error' });
+        }
+      });
+    return () => { cancelled = true; };
+  }, [isActive, isBackendSchoolOfficer, staffRouteId, selectedStaffAppId, canLoadSchoolDetail, staffUser.id]);
+
+  let schoolReviewStatus: SchoolLoadStatus | null = null;
+  if (isBackendSchoolOfficer) {
+    if (!canLoadSchoolDetail && schoolQueueStatus !== 'loading') {
+      schoolReviewStatus = 'error';
+    } else {
+      schoolReviewStatus = schoolDetailStatus?.applicationId === selectedStaffAppId
+        ? schoolDetailStatus.status
+        : 'loading';
+    }
+  }
 
   const handleApplyOfficerScenario = useCallback(
     (
@@ -838,6 +914,7 @@ export function useStaffWorkflowCoordination({
 
   const handleOpenStaffApplicationReview = useCallback(
     (applicationId: string) => {
+      if (isBackendSchoolOfficer) setSchoolDetailStatus(null);
       setSelectedStaffAppId(applicationId);
       const record = staffApplications.find(
         (a) => a.applicationId === applicationId
@@ -896,7 +973,7 @@ export function useStaffWorkflowCoordination({
           });
         }
       }
-      if (isBackendMode()) {
+      if (isBackendMode() && !isBackendSchoolOfficer) {
         resolveDomainServices()
           .individual.getStudentApplication(applicationId)
           .then((studentApp) => {
@@ -937,7 +1014,7 @@ export function useStaffWorkflowCoordination({
         window.scrollTo({ top: 0, behavior: 'instant' });
       }
     },
-    [staffApplications, officerWorkspaceMap, staffUser, updateBrowserUrl]
+    [staffApplications, officerWorkspaceMap, staffUser, updateBrowserUrl, isBackendSchoolOfficer]
   );
 
   const handleMutateOfficerWorkspace = useCallback<
@@ -1668,6 +1745,8 @@ export function useStaffWorkflowCoordination({
     activeCommitteeScenarioId,
     activeSchoolScenarioId,
     selectedStaffAppId,
+    schoolQueueStatus: isBackendSchoolOfficer ? schoolQueueStatus : null,
+    schoolReviewStatus,
     initialHeroOfficerBundle,
     staffApplications,
     setStaffApplications,

@@ -75,8 +75,31 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
   });
 
   router.get('/school-review/applications', (req: Request, res: Response): void => {
+    const summary = req.query.view === 'summary';
+    let unitId = req.query.unitId as string | undefined;
+    if (summary) {
+      res.set('Cache-Control', 'private, no-store');
+      const authHeader = req.headers.authorization;
+      const session = authHeader?.startsWith('Bearer ')
+        ? portalState.sessions.get(authHeader.slice('Bearer '.length).trim())
+        : undefined;
+      if (!session?.authenticated) {
+        res.status(401).json({ success: false, error: 'Cần đăng nhập để xem hồ sơ sơ tuyển.' });
+        return;
+      }
+      const sessionUnitId = session.user.unitId;
+      if (
+        session.user.role !== 'SCHOOL_OFFICER' ||
+        !sessionUnitId ||
+        (unitId !== undefined && unitId !== sessionUnitId)
+      ) {
+        res.status(403).json({ success: false, error: 'Bạn không có quyền xem hồ sơ sơ tuyển của đơn vị này.' });
+        return;
+      }
+      unitId = sessionUnitId;
+    }
+
     ensureAllSubmittedApplicationsHaveStaffRecords();
-    const unitId = req.query.unitId as string | undefined;
     const list = (
       unitId
         ? portalState.individualStaffRecords.filter((r) => r.schoolReviewUnitId === unitId)
@@ -87,14 +110,27 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
           isTestRuntime() ||
           (!isLegacyMockOrTestAppId(r?.applicationId) && !isNonUdnInstitutionRecord(r))
       )
-      .map((r) => ({
-        ...r,
-        schoolPreliminaryStatus:
+      .map((r) => {
+        const schoolPreliminaryStatus =
           r.schoolPreliminaryStatus === 'school_not_submitted'
             ? 'pending_intake'
-            : r.schoolPreliminaryStatus || 'pending_intake',
-        studentApplication: portalState.studentApplications[r.applicationId] || undefined,
-      }));
+            : r.schoolPreliminaryStatus || 'pending_intake';
+        if (summary) {
+          const {
+            studentApplication: _studentApplication,
+            criteria: _criteria,
+            otherAchievements: _otherAchievements,
+            applicantProfileSnapshot: _applicantProfileSnapshot,
+            ...row
+          } = r;
+          return { ...row, schoolPreliminaryStatus };
+        }
+        return {
+          ...r,
+          schoolPreliminaryStatus,
+          studentApplication: portalState.studentApplications[r.applicationId] || undefined,
+        };
+      });
     res.status(200).json({ success: true, count: list.length, data: list });
   });
 

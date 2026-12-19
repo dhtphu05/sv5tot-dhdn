@@ -9,10 +9,7 @@ test('the school queue can request a scoped summary without preloading detail', 
     return Response.json({ success: true, data: [] });
   });
 
-  await Reflect.apply(backendServicesAdapter.schoolReview.listSchoolQueue, null, [
-    'unit-ued',
-    'summary',
-  ]);
+  await backendServicesAdapter.schoolReview.listSchoolQueue('unit-ued', 'summary');
 
   assert.deepEqual(requests, ['/api/v2/portal/school-review/applications?unitId=unit-ued&view=summary']);
 });
