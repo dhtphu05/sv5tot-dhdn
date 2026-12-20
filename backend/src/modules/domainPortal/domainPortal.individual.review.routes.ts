@@ -190,6 +190,27 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
         return;
       }
 
+      const current = portalState.individualStaffRecords[idx];
+      const actor = resolveSessionActor(req);
+      const forwarded =
+        current.schoolReviewSummary?.isForwardedToCity === true &&
+        Boolean(current.schoolReviewSummary.forwardedAt);
+      const isSchoolReview = current.currentReviewStage === 'SCHOOL' && !forwarded;
+      const isCityReview = current.currentReviewStage === 'CITY' && forwarded;
+      const expectedStage = isSchoolReview ? 'SCHOOL' : 'CITY';
+      const canSync = isSchoolReview
+        ? actor.role === 'SCHOOL_OFFICER' || actor.role === 'ADMIN'
+        : isCityReview && ['CITY_OFFICER', 'CITY_MANAGER', 'ADMIN'].includes(actor.role);
+
+      if (!canSync || (workspaceState?.reviewStage && workspaceState.reviewStage !== expectedStage)) {
+        res.status(409).json({
+          success: false,
+          errorCode: 'REVIEW_STAGE_MISMATCH',
+          error: 'Hồ sơ không ở đúng cấp xét duyệt để lưu phiên làm việc. Vui lòng tải lại hồ sơ.',
+        });
+        return;
+      }
+
       if (studentApplication && typeof studentApplication === 'object') {
         const existingStuApp = portalState.studentApplications[id] || {};
         const preservedOtherAchievements =
@@ -220,14 +241,14 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
         portalState.studentApplications[id] = {
           ...existingStuApp,
           ...studentApplication,
+          reviewStage: existingStuApp.reviewStage || expectedStage,
+          status: existingStuApp.status || 'under_review',
+          schoolPreliminaryStatus: current.schoolPreliminaryStatus,
           criteria: preservedCriteria,
           otherAchievements: preservedOtherAchievements,
           applicationId: id,
         };
       }
-
-      const current = portalState.individualStaffRecords[idx];
-      const actor = resolveSessionActor(req);
 
       const completedMap = workspaceState?.criterionCompletedMap || {};
       const conclusionsMap = workspaceState?.criterionConclusions || {};
@@ -323,10 +344,12 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
         };
       });
 
-      const resolvedSchoolStatus =
-        schoolPreliminaryStatus ||
-        (actor.role === 'SCHOOL_OFFICER'
-          ? workflowStatus === 'review_completed'
+      const requestedSchoolStatus = ['forwarded_to_city', 'school_forwarded'].includes(
+        String(schoolPreliminaryStatus).toLowerCase()
+      ) ? undefined : schoolPreliminaryStatus;
+      const resolvedSchoolStatus = isSchoolReview
+        ? requestedSchoolStatus ||
+          (workflowStatus === 'review_completed'
             ? 'preliminary_completed'
             : workflowStatus === 'supplement_requested'
             ? 'supplement_requested'
@@ -336,12 +359,10 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
                 current.schoolPreliminaryStatus === 'supplement_requested' ||
                 current.schoolPreliminaryStatus === 'supplement_returned')
             ? 'under_review'
-            : current.schoolPreliminaryStatus
-          : current.schoolPreliminaryStatus);
+            : current.schoolPreliminaryStatus)
+        : current.schoolPreliminaryStatus;
 
-      const isReopenedSchoolReview =
-        actor.role === 'SCHOOL_OFFICER' &&
-        resolvedSchoolStatus === 'under_review';
+      const isReopenedSchoolReview = isSchoolReview && resolvedSchoolStatus === 'under_review';
 
       const otherAchievementsList = Array.isArray(stuAppForCounts?.otherAchievements)
         ? stuAppForCounts.otherAchievements
@@ -361,7 +382,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
         otherAchievementsEvidenceCount;
 
       const isCityReviewCompleted =
-        actor.role !== 'SCHOOL_OFFICER' &&
+        isCityReview &&
         ((workflowStatus || current.workflowStatus) === 'review_completed' ||
           completedCount === 5);
       const flaggedCrit = nextCriteriaReview.find(
@@ -407,7 +428,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
             }
           : current.committeeSummary,
         schoolReviewSummary:
-          actor.role === 'SCHOOL_OFFICER' || current.schoolReviewSummary
+          isSchoolReview
             ? {
                 ...(current.schoolReviewSummary || {
                   schoolReviewUnitId: current.schoolReviewUnitId || 'unit-dut',
