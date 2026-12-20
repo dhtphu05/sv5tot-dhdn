@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import express from 'express';
+import { portalState, type PortalAuthSessionPayload } from '../../src/modules/domainPortal/domainPortal.state';
+import { registerIndividualReviewPortalRoutes } from '../../src/modules/domainPortal/domainPortal.individual.review.routes';
+
+describe('Individual review workspace stages', () => {
+  let server: Server;
+  let baseUrl: string;
+  const roles = ['SCHOOL_OFFICER', 'CITY_OFFICER', 'ADMIN'] as const;
+  type Role = typeof roles[number];
+
+  before(async () => {
+    const app = express();
+    const router = express.Router();
+    registerIndividualReviewPortalRoutes(router);
+    app.use(express.json(), router);
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, '127.0.0.1', resolve);
+    });
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    for (const role of roles) {
+      const token = `review-workspace-test-${role}`;
+      const session: PortalAuthSessionPayload = {
+        authenticated: true,
+        mode: 'BACKEND',
+        token,
+        accountType: 'STAFF',
+        user: {
+          id: token,
+          fullName: 'Cán bộ kiểm thử',
+          email: `${role.toLowerCase()}@example.test`,
+          role,
+          roleLabel: role,
+          unitId: 'unit-ued',
+        },
+      };
+      portalState.sessions.set(token, session);
+    }
+  });
+
+  after(async () => {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  });
+
+  const fiveCriteria = {
+    ethics: true,
+    academic: true,
+    physical: true,
+    volunteer: true,
+    integration: true,
+  };
+
+  function seed(id: string, stage: 'SCHOOL' | 'CITY') {
+    const isCity = stage === 'CITY';
+    const preliminary = isCity ? 'forwarded_to_city' : 'preliminary_completed';
+    const student = {
+      applicationId: id,
+      reviewStage: stage,
+      status: 'under_review',
+      schoolPreliminaryStatus: preliminary,
+      criteria: [],
+      otherAchievements: [{ id: 'decl-1', evidenceFiles: [{ id: 'evidence-1' }] }],
+      supplementRequests: [{ id: 'request-1', status: 'completed' }],
+    };
+    const workspace = { reviewStage: stage, criterionCompletedMap: isCity ? {} : fiveCriteria };
+    const staff = {
+      applicationId: id,
+      currentReviewStage: stage,
+      workflowStatus: isCity ? 'under_review' : 'review_completed',
+      schoolPreliminaryStatus: preliminary,
+      schoolReviewUnitId: 'unit-ued',
+      schoolReviewSummary: isCity
+        ? { isForwardedToCity: true, forwardedAt: '2026-12-20T08:00:00Z', status: preliminary }
+        : { isForwardedToCity: false, status: preliminary },
+      workspaceState: workspace,
+      studentApplication: student,
+    };
+    portalState.studentApplications[id] = student;
+    portalState.individualStaffRecords.push(staff);
+    return { student: structuredClone(student), staff: structuredClone(staff) };
+  }
+
+  function sync(id: string, role: Role, stage: 'SCHOOL' | 'CITY') {
+    return fetch(`${baseUrl}/individual/applications/${id}/review-workspace`, {
+      method: 'PUT',
+      headers: {
+        authorization: `Bearer review-workspace-test-${role}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        workspaceState: { reviewStage: stage, criterionCompletedMap: fiveCriteria },
+        workflowStatus: 'review_completed',
+      }),
+    });
+  }
+
+  it('leaves the school review and evidence intact when an officer syncs a school-stage review', async () => {
+    const id = 'WORKSPACE-SCHOOL-READ-ONLY';
+    const beforeState = seed(id, 'SCHOOL');
+    const response = await sync(id, 'CITY_OFFICER', 'SCHOOL');
+    assert.equal(response.status, 409);
+    assert.deepEqual(portalState.studentApplications[id], beforeState.student);
+    assert.deepEqual(portalState.individualStaffRecords.find(record => record.applicationId === id), beforeState.staff);
+  });
+
+  it('keeps school completion at the school stage when an administrator saves the school workspace', async () => {
+    const id = 'WORKSPACE-ADMIN-SCHOOL';
+    const beforeState = seed(id, 'SCHOOL');
+    const response = await sync(id, 'ADMIN', 'SCHOOL');
+    assert.equal(response.status, 200);
+    const student = portalState.studentApplications[id];
+    assert.equal(student.reviewStage, 'SCHOOL');
+    assert.equal(student.schoolPreliminaryStatus, 'preliminary_completed');
+    assert.deepEqual(student.otherAchievements, beforeState.student.otherAchievements);
+    assert.deepEqual(student.supplementRequests, beforeState.student.supplementRequests);
+  });
+
+  it('keeps a forwarded dossier at the city stage when an old school workspace is saved', async () => {
+    const id = 'WORKSPACE-FORWARDED-OLD-SCHOOL';
+    const beforeState = seed(id, 'CITY');
+    const response = await sync(id, 'CITY_OFFICER', 'SCHOOL');
+    assert.equal(response.status, 409);
+    assert.deepEqual(portalState.studentApplications[id], beforeState.student);
+    assert.deepEqual(portalState.individualStaffRecords.find(record => record.applicationId === id), beforeState.staff);
+  });
+
+  it('lets a city officer finish the five criteria after the school has forwarded the dossier', async () => {
+    const id = 'WORKSPACE-FORWARDED-CITY';
+    const beforeState = seed(id, 'CITY');
+    const response = await sync(id, 'CITY_OFFICER', 'CITY');
+    assert.equal(response.status, 200);
+    const student = portalState.studentApplications[id];
+    assert.equal(student.reviewStage, 'COMMITTEE');
+    assert.equal(student.status, 'all_reviewed');
+    assert.deepEqual(student.otherAchievements, beforeState.student.otherAchievements);
+    assert.deepEqual(student.supplementRequests, beforeState.student.supplementRequests);
+  });
+});
