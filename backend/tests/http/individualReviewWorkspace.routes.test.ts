@@ -127,6 +127,25 @@ describe('Individual review workspace stages', () => {
     assert.deepEqual(portalState.individualStaffRecords.find(record => record.applicationId === id), beforeState.staff);
   });
 
+  it('keeps a saved school supplement open when a normal grade update carries no pending requests', async () => {
+    const id = 'WORKSPACE-SCHOOL-SUPPLEMENT-PENDING';
+    seed(id, 'SCHOOL');
+    const application = portalState.studentApplications[id];
+    application.status = 'supplement_required';
+    application.schoolPreliminaryStatus = 'supplement_requested';
+    application.supplementRequests = [{ id: 'saved-supplement', status: 'active', staffStatus: 'waiting_student' }];
+
+    const response = await sync(id, 'SCHOOL_OFFICER', 'SCHOOL');
+    assert.equal(response.status, 200);
+    assert.equal(portalState.studentApplications[id].status, 'supplement_required');
+    assert.deepEqual(portalState.studentApplications[id].supplementRequests, [
+      { id: 'saved-supplement', status: 'active', staffStatus: 'waiting_student' },
+    ]);
+    const record = portalState.individualStaffRecords.find(item => item.applicationId === id);
+    assert.equal(record?.schoolPreliminaryStatus, 'supplement_requested');
+    assert.equal(record?.supplementSummary?.activeStatus, 'waiting_student');
+  });
+
   it('lets a city officer finish the five criteria after the school has forwarded the dossier', async () => {
     const id = 'WORKSPACE-FORWARDED-CITY';
     const beforeState = seed(id, 'CITY');

@@ -2,13 +2,14 @@
  * 5TOT Đà Nẵng — School Review Service Unit Tests (Backend V2)
  */
 
-import { describe, it, beforeEach } from 'node:test';
+import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeIndividualApplicationRepository } from '../fakes/fakeIndividualApplicationRepository';
 import { FakeSchoolReviewRepository } from '../fakes/fakeSchoolReviewRepository';
 import { SchoolReviewService } from '../../src/modules/schoolReviews/schoolReview.service';
 import type { AuthenticatedActor } from '../../src/modules/authorization/authorization.types';
 import type { IndividualApplicationDto } from '../../src/modules/individualApplications/individualApplication.types';
+import { portalState } from '../../src/modules/domainPortal/domainPortal.state';
 
 describe('Backend V2: School Review Service Unit Tests', () => {
   let appRepo: FakeIndividualApplicationRepository;
@@ -80,6 +81,37 @@ describe('Backend V2: School Review Service Unit Tests', () => {
     appRepo.applications.set(app.id, app);
   });
 
+  afterEach(() => {
+    delete portalState.studentApplications['HS-2026-001'];
+    portalState.individualStaffRecords = portalState.individualStaffRecords.filter(
+      (record) => record.applicationId !== 'HS-2026-001'
+    );
+  });
+
+  function seedSchoolSupplements(requests: Array<Record<string, unknown>>) {
+    const student = {
+      applicationId: 'HS-2026-001',
+      reviewStage: 'SCHOOL',
+      status: 'supplement_required',
+      schoolPreliminaryStatus: 'recommended_forwarding',
+      supplementRequests: requests.map((request) => ({ ...request })),
+    };
+    const staff = {
+      applicationId: 'HS-2026-001',
+      currentReviewStage: 'SCHOOL',
+      schoolReviewUnitId: 'unit-udn',
+      schoolPreliminaryStatus: 'recommended_forwarding',
+      workflowStatus: 'review_completed',
+      workspaceState: {
+        reviewStage: 'SCHOOL',
+        supplementRequests: requests.map((request) => ({ ...request })),
+      },
+    };
+    portalState.studentApplications[student.applicationId] = student;
+    portalState.individualStaffRecords.push(staff);
+    return { student, staff };
+  }
+
   it('lists applications scoped to officer review unit', async () => {
     const queue = await service.getQueue(mockOfficer, { page: 1, limit: 10 });
     assert.equal(queue.data.length, 1);
@@ -139,6 +171,67 @@ describe('Backend V2: School Review Service Unit Tests', () => {
       'Đã xác minh minh chứng hợp lệ'
     );
     assert.equal(resolved.status, 'RESOLVED_SATISFIED');
+  });
+
+  it('acknowledges an already completed portal-only request without changing any sibling', async () => {
+    const { student, staff } = seedSchoolSupplements([
+      { id: 'legacy-school-request', status: 'completed', staffStatus: 'resumed_review' },
+      { id: 'other-school-request', status: 'active', staffStatus: 'waiting_student' },
+    ]);
+    const original = structuredClone({ student, staff });
+
+    const resolved = await service.resolveSupplement(
+      mockOfficer, 'app-udn-001', 'legacy-school-request', 'RESOLVED_SATISFIED'
+    );
+
+    assert.equal(resolved.id, 'legacy-school-request');
+    assert.deepEqual({ student, staff }, original);
+    assert.equal(reviewRepo.auditEvents.length, 0);
+    assert.equal(reviewRepo.supplementRequests.size, 0);
+  });
+
+  it('closes the exact active school request and preserves portal and canonical siblings', async () => {
+    const open = await service.requestSupplement(mockOfficer, 'app-udn-001', {
+      criterionOrReqCode: 'VOLUNTEER',
+      scopeType: 'DECLARATION_ITEM',
+      targetDeclarationId: 'shared-declaration',
+      requestReason: 'Yêu cầu bổ sung cùng mục kê khai còn mở.',
+    });
+    const { student, staff } = seedSchoolSupplements([
+      { id: 'legacy-school-request', status: 'active', staffStatus: 'student_returned', declarationId: 'shared-declaration' },
+      { id: open.id, status: 'active', staffStatus: 'waiting_student', declarationId: 'shared-declaration' },
+    ]);
+    const untouched = structuredClone(student.supplementRequests[1]);
+
+    const resolved = await service.resolveSupplement(
+      mockOfficer, 'app-udn-001', 'legacy-school-request', 'RESOLVED_SATISFIED', 'Đã đối chiếu.'
+    );
+
+    assert.equal(resolved.status, 'RESOLVED_SATISFIED');
+    const savedStudent = portalState.studentApplications[student.applicationId];
+    const savedStaff = portalState.individualStaffRecords.find((record) => record.applicationId === staff.applicationId);
+    assert.equal(savedStudent.supplementRequests[0].staffStatus, 'closed');
+    assert.equal(savedStaff?.workspaceState.supplementRequests[0].status, 'completed');
+    assert.deepEqual(savedStudent.supplementRequests[1], untouched);
+    assert.deepEqual(savedStaff?.workspaceState.supplementRequests[1], untouched);
+    assert.equal(reviewRepo.supplementRequests.get(open.id)?.status, 'OPEN');
+    assert.equal(savedStudent.status, 'supplement_required');
+    assert.equal(savedStaff?.schoolPreliminaryStatus, 'recommended_forwarding');
+    assert.equal(savedStaff?.workflowStatus, 'review_completed');
+    assert.equal(reviewRepo.auditEvents.at(-1)?.action, 'RESOLVE_SCHOOL_SUPPLEMENT');
+  });
+
+  it('rejects a portal-only request without a matching school-stage copy', async () => {
+    const { student, staff } = seedSchoolSupplements([
+      { id: 'legacy-school-request', status: 'active', originatingReviewStage: 'CITY' },
+    ]);
+    const original = structuredClone({ student, staff });
+
+    await assert.rejects(
+      () => service.resolveSupplement(mockOfficer, 'app-udn-001', 'legacy-school-request', 'RESOLVED_SATISFIED'),
+      { code: 'SUPPLEMENT_NOT_FOUND' }
+    );
+    assert.deepEqual({ student, staff }, original);
   });
 
   it('forwards recommended application to city and updates status', async () => {
