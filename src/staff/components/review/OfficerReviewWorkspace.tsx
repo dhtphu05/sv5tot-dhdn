@@ -114,7 +114,8 @@ export interface OfficerReviewWorkspaceProps {
         allowedActions: SupplementRequestFormPayload['allowedActions'];
         deadline: string;
       };
-    }
+    },
+    onPersisted?: (saved: boolean) => void
   ) => void;
 }
 

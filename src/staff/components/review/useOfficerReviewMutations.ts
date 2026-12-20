@@ -59,7 +59,8 @@ export interface UseOfficerReviewMutationsProps {
     updater: (
       prevWorkspace: ApplicationReviewWorkspaceState,
       prevStudentApp: StudentApplicationData
-    ) => any
+    ) => any,
+    onPersisted?: (saved: boolean) => void
   ) => void;
   showToast: (msg: string) => void;
 }
@@ -99,17 +100,6 @@ export function useOfficerReviewMutations({
       if (!effectiveCanMutate) return;
 
       const targetAppId = applicationRecord?.applicationId || studentApp.applicationId;
-      const targetStaffToken =
-        (currentUser as any).token ||
-        `staff-token-${currentUser.id || (isSchoolStage ? 'staff-sch-dut' : 'staff-off-nam')}`;
-      const staffActor = {
-        userId: currentUser.id || (isSchoolStage ? 'staff-sch-dut' : 'staff-off-nam'),
-        userName: currentUser.fullName,
-        userEmail: currentUser.email || (isSchoolStage ? 'canbo.dut@udn.vn' : 'canbo.dhdn@udn.vn'),
-        role: currentUser.primaryRole || (isSchoolStage ? 'SCHOOL_OFFICER' : 'CITY_OFFICER'),
-        unitId: currentUser.schoolReviewUnitId || (isSchoolStage ? 'unit-dut' : undefined),
-        token: targetStaffToken,
-      };
 
       onMutateWorkspaceState((prevWs) => {
         if (targetAppId && (nextStatus === 'suitable' || nextStatus === 'unsuitable')) {
@@ -143,7 +133,6 @@ export function useOfficerReviewMutations({
                       ? 'Cán bộ đã thẩm định bổ sung đạt yêu cầu.'
                       : 'Cán bộ thẩm định bổ sung chưa đạt.',
                 },
-                actor: staffActor,
               }
             ).catch((err) => {
               console.warn('Backend resolve supplement notice:', err);
@@ -286,17 +275,6 @@ export function useOfficerReviewMutations({
 
       // Authoritative Wire to Backend V2 School Reviews API
       const targetAppId = applicationRecord?.applicationId || studentApp.applicationId;
-      const targetStaffToken =
-        (currentUser as any).token ||
-        `staff-token-${currentUser.id || (isSchoolStage ? 'staff-sch-dut' : 'staff-off-nam')}`;
-      const staffActor = {
-        userId: currentUser.id || (isSchoolStage ? 'staff-sch-dut' : 'staff-off-nam'),
-        userName: currentUser.fullName,
-        userEmail: currentUser.email || (isSchoolStage ? 'canbo.dut@udn.vn' : 'canbo.dhdn@udn.vn'),
-        role: currentUser.primaryRole || (isSchoolStage ? 'SCHOOL_OFFICER' : 'CITY_OFFICER'),
-        unitId: currentUser.schoolReviewUnitId || (isSchoolStage ? 'unit-dut' : undefined),
-        token: targetStaffToken,
-      };
 
       let createdSupplementId: string | undefined = undefined;
 
@@ -339,7 +317,6 @@ export function useOfficerReviewMutations({
             {
               method: 'POST',
               body: supplementPayload,
-              actor: staffActor,
             }
           );
           createdSupplementId = (res as any)?.data?.id || (res as any)?.id;
@@ -408,13 +385,14 @@ export function useOfficerReviewMutations({
 
   const handleConfirmCompleteApplicationReview = useCallback((): boolean => {
     if (!effectiveCanMutate || !isCompletionAllowed) return false;
-    onMutateWorkspaceState((prevWs) =>
-      buildCompleteApplicationMutation(prevWs, currentUser, isSchoolStage)
-    );
-    showToast(
-      isSchoolStage
-        ? 'Đã hoàn tất xét sơ tuyển cấp Trường. Hồ sơ đã được cập nhật sang danh sách Chờ đề xuất chuyển cấp ĐHĐN.'
-        : 'Đã hoàn tất phần xét hồ sơ. Hồ sơ đã được chuyển sang bước xử lý tiếp theo.'
+    const successMessage = isSchoolStage
+      ? 'Đã hoàn tất xét sơ tuyển cấp Trường. Hồ sơ đã được cập nhật sang danh sách Chờ đề xuất chuyển cấp ĐHĐN.'
+      : 'Đã hoàn tất phần xét hồ sơ. Hồ sơ đã được chuyển sang bước xử lý tiếp theo.';
+    onMutateWorkspaceState(
+      (prevWs) => buildCompleteApplicationMutation(prevWs, currentUser, isSchoolStage),
+      (saved) => {
+        showToast(saved ? successMessage : 'Máy chủ chưa lưu kết quả hoàn tất xét duyệt. Vui lòng thử lại.');
+      }
     );
     return true;
   }, [
@@ -433,20 +411,14 @@ export function useOfficerReviewMutations({
       reason?: string
     ) => {
       if (!effectiveCanMutate) return;
-      onMutateWorkspaceState((prevWs) =>
-        buildRecordCriterionConclusionMutation(
-          prevWs,
-          critId,
-          conclusion,
-          reason,
-          currentUser,
-          effectiveStage
-        )
-      );
-      showToast(
-        conclusion === 'pass'
-          ? `Đã ghi nhận kết luận: Đạt tiêu chí ${critId}.`
-          : `Đã ghi nhận kết luận: Không đạt tiêu chí ${critId}.`
+      const successMessage = conclusion === 'pass'
+        ? `Đã ghi nhận kết luận: Đạt tiêu chí ${critId}.`
+        : `Đã ghi nhận kết luận: Không đạt tiêu chí ${critId}.`;
+      onMutateWorkspaceState(
+        (prevWs) => buildRecordCriterionConclusionMutation(prevWs, critId, conclusion, reason, currentUser, effectiveStage),
+        (saved) => {
+          showToast(saved ? successMessage : 'Máy chủ chưa lưu kết luận tiêu chí. Vui lòng thử lại.');
+        }
       );
     },
     [effectiveCanMutate, onMutateWorkspaceState, currentUser, effectiveStage, showToast]

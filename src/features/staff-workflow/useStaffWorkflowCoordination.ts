@@ -264,7 +264,7 @@ export function useStaffWorkflowCoordination({
   );
 
   useEffect(() => {
-    if (!isActive) return;
+    if (!isActive || isBackendMode()) return;
     if (staffUser && (staffUser.primaryRole === 'SCHOOL_OFFICER' || staffUser.primaryRole === 'CITY_OFFICER')) {
       const current = getApiActorContext();
       if (!current || current.userId !== staffUser.id) {
@@ -943,7 +943,7 @@ export function useStaffWorkflowCoordination({
   const handleMutateOfficerWorkspace = useCallback<
     React.ComponentProps<typeof OfficerReviewWorkspace>['onMutateWorkspaceState']
   >(
-    (updater) => {
+    (updater, onPersisted) => {
       const targetRecord =
         staffApplications.find((a) => a.applicationId === selectedStaffAppId) ||
         staffApplications[0];
@@ -1195,19 +1195,7 @@ export function useStaffWorkflowCoordination({
       });
 
       if (isBackendMode()) {
-        const targetStaffToken =
-          (staffUser as any).token ||
-          `staff-token-${staffUser.id || (staffUser.primaryRole === 'SCHOOL_OFFICER' ? 'staff-sch-dut' : 'staff-off-nam')}`;
-        const staffActor = {
-          userId: staffUser.id || (staffUser.primaryRole === 'SCHOOL_OFFICER' ? 'staff-sch-dut' : 'staff-off-nam'),
-          userName: staffUser.fullName,
-          userEmail: staffUser.email,
-          role: staffUser.primaryRole,
-          unitId: staffUser.schoolReviewUnitId,
-          token: targetStaffToken,
-        };
-
-        apiRequest(
+        void apiRequest(
           `/api/v2/portal/individual/applications/${encodeURIComponent(
             appId
           )}/review-workspace`,
@@ -1222,12 +1210,12 @@ export function useStaffWorkflowCoordination({
               studentSupplementCreated: result.studentSupplementCreated,
               studentApplication: effectiveNextStudentApp,
             },
-            actor: staffActor,
           }
-        ).catch(() => {});
-      }
-
-      if (!isBackendMode()) {
+        ).then(
+          () => onPersisted?.(true),
+          () => onPersisted?.(false)
+        );
+      } else {
         const hasWaitingSupp = result.nextWorkspace.supplementRequests.some(
           (r) => r.staffStatus === 'waiting_student'
         );
@@ -1243,6 +1231,7 @@ export function useStaffWorkflowCoordination({
           setHomeScenario('state_j_waiting_final');
           setAppSubmissionState('all_reviewed');
         }
+        onPersisted?.(true);
       }
     },
     [
