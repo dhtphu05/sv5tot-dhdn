@@ -312,14 +312,17 @@ export function useOfficerReviewMutations({
         };
 
         try {
-          const res = await apiRequest(
+          const result = await apiRequest<{ data: { supplement: { id: string } } }>(
             `/api/v2/school-reviews/${encodeURIComponent(targetAppId)}/supplements`,
             {
               method: 'POST',
               body: supplementPayload,
             }
           );
-          createdSupplementId = (res as any)?.data?.id || (res as any)?.id;
+          if (!result?.data?.supplement?.id) {
+            throw new Error('Máy chủ chưa trả về mã yêu cầu bổ sung.');
+          }
+          createdSupplementId = result.data.supplement.id;
         } catch (err: any) {
           const msg = err?.message || 'Lỗi gửi yêu cầu bổ sung đến máy chủ.';
           console.error('Backend V2 School Review supplement request notice:', err);

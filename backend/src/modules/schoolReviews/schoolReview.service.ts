@@ -369,7 +369,7 @@ export class SchoolReviewService {
     supplementId: string,
     status: SupplementLifecycleStatus,
     note?: string
-  ): Promise<SupplementRequestDto> {
+  ): Promise<SupplementRequestDto | Pick<SupplementRequestDto, 'id' | 'individualApplicationId' | 'stage' | 'status'>> {
     const detail = await this.schoolReviewRepo.getApplicationWithReviewDetails(applicationId);
     if (!detail) {
       throw ApiError.notFound('Không tìm thấy hồ sơ xét chọn.', 'APPLICATION_NOT_FOUND');
@@ -378,88 +378,127 @@ export class SchoolReviewService {
     SchoolReviewPolicy.assertOfficerReviewUnitScope(actor, detail as any);
     SchoolReviewPolicy.assertCanMutatePreliminaryJudgment(detail as any);
 
+    const { portalState, savePortalStateToDisk } = await import('../domainPortal/domainPortal.state');
+    const portalKey = portalState.studentApplications[detail.applicationCode] ? detail.applicationCode : detail.id;
+    const isSameApplication = (record: Record<string, unknown>) =>
+      record.applicationId === detail.applicationCode || record.applicationId === detail.id;
+    const studentApp = portalState.studentApplications[portalKey];
+    const staffRecord = portalState.individualStaffRecords.find(isSameApplication);
+    const findPortalCopy = (requests: unknown) =>
+      Array.isArray(requests) ? requests.find((request) => request?.id === supplementId) : undefined;
+    const studentRequest = findPortalCopy(studentApp?.supplementRequests);
+    const workspaceRequest = findPortalCopy(staffRecord?.workspaceState?.supplementRequests);
+    const notFound = () => ApiError.notFound('yêu cầu bổ sung hồ sơ', 'SUPPLEMENT_NOT_FOUND');
+
     let existing = await this.schoolReviewRepo.getSupplementRequestById(supplementId);
-    if (!existing) {
-      const allSups = await this.schoolReviewRepo.listSupplementRequests(detail.id);
-      const cleanTarget = supplementId.includes('__')
-        ? supplementId.split('__').slice(1).join('__')
-        : supplementId;
-      existing =
-        allSups.find((s) => {
-          if (s.id === supplementId) return true;
-          const sClean = s.targetDeclarationId?.includes('__')
-            ? s.targetDeclarationId.split('__').slice(1).join('__')
-            : s.targetDeclarationId;
-          return sClean === cleanTarget;
-        }) || null;
-    }
-    if (
-      !existing ||
-      (existing.individualApplicationId !== detail.id &&
-       existing.individualApplicationId !== (detail as any).applicationCode)
-    ) {
-      throw ApiError.notFound('Không tìm thấy yêu cầu bổ sung hồ sơ.', 'SUPPLEMENT_NOT_FOUND');
-    }
-
-    const resolved = await this.schoolReviewRepo.resolveSupplementRequest(
-      existing.id,
-      status,
-      actor.userId,
-      note
-    );
-
-    await this.schoolReviewRepo.recordAuditEvent({
-      actorUserId: actor.userId,
-      applicationId,
-      seasonId: detail.seasonId,
-      institutionId: detail.institutionId,
-      schoolReviewUnitId: detail.schoolReviewUnitId,
-      action: 'RESOLVE_SCHOOL_SUPPLEMENT',
-      metadata: { supplementId, status, note },
-    });
-
-    // Synchronize resolution to portalState
-    try {
-      const { portalState, savePortalStateToDisk } = await import('../domainPortal/domainPortal.state');
-      const studentApp =
-        portalState.studentApplications[applicationId] ||
-        Object.values(portalState.studentApplications).find(
-          (a: any) =>
-            a?.id === applicationId ||
-            a?.applicationId === applicationId ||
-            a?.applicationCode === applicationId
-        );
-      if (studentApp && Array.isArray(studentApp.supplementRequests)) {
-        const targetReq = studentApp.supplementRequests.find((r: any) => r.id === supplementId);
-        if (targetReq) {
-          targetReq.status = 'completed';
-          targetReq.staffStatus = 'closed';
-        }
-        const hasOpen = studentApp.supplementRequests.some(
-          (r: any) => r.status === 'active' || r.staffStatus === 'waiting_student'
-        );
-        if (!hasOpen) {
-          studentApp.status = 'under_review';
-          studentApp.schoolPreliminaryStatus = 'under_review';
-        }
+    const legacy = !existing && Boolean(studentRequest || workspaceRequest);
+    const legacyResult = { id: supplementId, individualApplicationId: detail.id, stage: 'SCHOOL' as const, status };
+    if (legacy) {
+      const hasSchoolOrigin = (request: Record<string, unknown>) =>
+        (!request.originatingReviewStage || request.originatingReviewStage === 'SCHOOL') &&
+        (!request.requestingReviewUnitId || request.requestingReviewUnitId === detail.schoolReviewUnitId);
+      if (
+        !studentRequest || !workspaceRequest ||
+        detail.currentReviewStage !== 'SCHOOL_PRELIMINARY' ||
+        staffRecord?.currentReviewStage !== 'SCHOOL' ||
+        staffRecord.workspaceState?.reviewStage !== 'SCHOOL' ||
+        (staffRecord.schoolReviewUnitId && staffRecord.schoolReviewUnitId !== detail.schoolReviewUnitId) ||
+        (studentApp?.reviewStage && studentApp.reviewStage !== 'SCHOOL') ||
+        !hasSchoolOrigin(studentRequest) || !hasSchoolOrigin(workspaceRequest)
+      ) {
+        throw notFound();
       }
-      const staffRec = portalState.individualStaffRecords.find(
-        (r) =>
-          r.applicationId === applicationId ||
-          (r as any).id === applicationId ||
-          (r as any).applicationCode === applicationId
+      if (studentRequest.status === 'completed' && workspaceRequest.status === 'completed') {
+        const resolvedStatus = workspaceRequest.resolutionStatus;
+        return resolvedStatus === 'RESOLVED_SATISFIED' || resolvedStatus === 'RESOLVED_UNSATISFIED'
+          ? { ...legacyResult, status: resolvedStatus }
+          : legacyResult;
+      }
+    } else if (!existing) {
+      // Older callers may send the declaration ID. Resolve only when it identifies one request.
+      const cleanId = (id: string) => id.includes('__') ? id.split('__').slice(1).join('__') : id;
+      const matches = (await this.schoolReviewRepo.listSupplementRequests(detail.id, 'SCHOOL')).filter(
+        (request) => request.targetDeclarationId && cleanId(request.targetDeclarationId) === cleanId(supplementId)
       );
-      if (staffRec?.workspaceState && Array.isArray(staffRec.workspaceState.supplementRequests)) {
-        const wsReq = staffRec.workspaceState.supplementRequests.find((r: any) => r.id === supplementId);
-        if (wsReq) {
-          wsReq.status = 'completed';
-          wsReq.staffStatus = 'closed';
-        }
-      }
-      savePortalStateToDisk();
-    } catch {
-      // Ignore
+      if (matches.length === 1) existing = matches[0];
     }
+
+    if (!legacy &&
+      (!existing || existing.stage !== 'SCHOOL' ||
+        (existing.individualApplicationId !== detail.id && existing.individualApplicationId !== detail.applicationCode))) {
+      throw notFound();
+    }
+    const alreadyResolved = existing?.status === 'RESOLVED_SATISFIED' || existing?.status === 'RESOLVED_UNSATISFIED';
+    const resolved = existing
+      ? alreadyResolved ? existing : await this.schoolReviewRepo.resolveSupplementRequest(existing.id, status, actor.userId, note)
+      : legacyResult;
+
+    if (!alreadyResolved) {
+      await this.schoolReviewRepo.recordAuditEvent({
+        actorUserId: actor.userId,
+        applicationId,
+        seasonId: detail.seasonId,
+        institutionId: detail.institutionId,
+        schoolReviewUnitId: detail.schoolReviewUnitId,
+        action: 'RESOLVE_SCHOOL_SUPPLEMENT',
+        metadata: { supplementId, status, note, legacyPortalRequest: legacy },
+      });
+    }
+
+    // Read the latest portal copies so a simultaneous update to another request is retained.
+    const latestStudent = portalState.studentApplications[portalKey];
+    const latestStaffIndex = portalState.individualStaffRecords.findIndex(isSameApplication);
+    const latestStaff = portalState.individualStaffRecords[latestStaffIndex];
+    const requestIds = new Set([supplementId, resolved.id]);
+    const closeCopies = (requests: Array<Record<string, any>>) => requests.map((request) =>
+      requestIds.has(request.id) ? {
+        ...request,
+        status: 'completed',
+        staffStatus: 'closed',
+        resolutionStatus: resolved.status,
+        ...(legacy ? { resolvedAt: new Date().toISOString(), resolvedByUserId: actor.userId, resolutionNote: note } : {}),
+      } : request
+    );
+    const studentRequests = Array.isArray(latestStudent?.supplementRequests)
+      ? closeCopies(latestStudent.supplementRequests) : undefined;
+    const staffRequests = Array.isArray(latestStaff?.workspaceState?.supplementRequests)
+      ? closeCopies(latestStaff.workspaceState.supplementRequests) : undefined;
+    const siblingStillOpen = (request: Record<string, unknown>) =>
+      request.originatingReviewStage !== 'CITY' && (
+        request.status === 'active' || request.status === 'responded' ||
+        (request.status !== 'completed' &&
+          (request.staffStatus === 'waiting_student' || request.staffStatus === 'student_returned'))
+      );
+    const hasPending = [...(studentRequests || []), ...(staffRequests || [])].some(siblingStillOpen) ||
+      detail.supplementRequests.some((request) =>
+        request.stage === 'SCHOOL' && request.id !== resolved.id &&
+        (request.status === 'OPEN' || request.status === 'RESUBMITTED')
+      );
+    const clearSupplementState = (value: string | undefined) =>
+      !hasPending && value && ['supplement_requested', 'supplement_returned', 'school_supplement', 'SCHOOL_SUPPLEMENT_REQUESTED', 'SCHOOL_SUPPLEMENT_RESUBMITTED'].includes(value)
+        ? 'under_review' : value;
+
+    if (latestStudent && studentRequests) {
+      portalState.studentApplications[portalKey] = {
+        ...latestStudent,
+        supplementRequests: studentRequests,
+        status: !hasPending && ['supplement_required', 'supplement_sent'].includes(latestStudent.status)
+          ? 'under_review' : latestStudent.status,
+        schoolPreliminaryStatus: clearSupplementState(latestStudent.schoolPreliminaryStatus),
+      };
+    }
+    if (latestStaff && staffRequests) {
+      portalState.individualStaffRecords[latestStaffIndex] = {
+        ...latestStaff,
+        workspaceState: { ...latestStaff.workspaceState, supplementRequests: staffRequests },
+        schoolPreliminaryStatus: clearSupplementState(latestStaff.schoolPreliminaryStatus),
+        workflowStatus: clearSupplementState(latestStaff.workflowStatus),
+        ...(latestStaff.supplementSummary && !hasPending ? {
+          supplementSummary: { ...latestStaff.supplementSummary, activeStatus: null },
+        } : {}),
+      };
+    }
+    savePortalStateToDisk();
 
     return resolved;
   }

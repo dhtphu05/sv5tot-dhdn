@@ -190,8 +190,10 @@ function mapSchoolPrelimEnum(
       return 'SCHOOL_IN_REVIEW';
     case 'supplement_requested':
     case 'school_supplement':
+    case 'SCHOOL_SUPPLEMENT_REQUESTED':
       return 'SCHOOL_SUPPLEMENT_REQUESTED';
     case 'supplement_returned':
+    case 'SCHOOL_SUPPLEMENT_RESUBMITTED':
       return 'SCHOOL_SUPPLEMENT_RESUBMITTED';
     case 'eligible_for_city':
     case 'recommended_forwarding':

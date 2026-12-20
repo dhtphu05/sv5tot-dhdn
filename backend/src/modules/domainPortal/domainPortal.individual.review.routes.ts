@@ -166,6 +166,20 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
     });
   });
 
+  function mergeSchoolSupplementRequests(
+    incoming: unknown,
+    ...savedLists: unknown[]
+  ): Record<string, any>[] {
+    const requests = new Map<string, Record<string, any>>();
+    for (const list of [incoming, ...savedLists]) {
+      if (!Array.isArray(list)) continue;
+      for (const request of list) {
+        if (typeof request?.id === 'string' && request.id) requests.set(request.id, request);
+      }
+    }
+    return [...requests.values()];
+  }
+
   router.put(
     '/individual/applications/:id/review-workspace',
     requireAllowedRoles('SCHOOL_OFFICER', 'CITY_OFFICER', 'CITY_MANAGER', 'ADMIN'),
@@ -182,7 +196,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
         studentApplication,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } = (req.body || {}) as Record<string, any>;
-      const workspaceState = rawWorkspaceState || workspace;
+      const incomingWorkspace = rawWorkspaceState || workspace;
 
       const idx = portalState.individualStaffRecords.findIndex((r) => r.applicationId === id);
       if (idx === -1) {
@@ -202,7 +216,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
         ? actor.role === 'SCHOOL_OFFICER' || actor.role === 'ADMIN'
         : isCityReview && ['CITY_OFFICER', 'CITY_MANAGER', 'ADMIN'].includes(actor.role);
 
-      if (!canSync || (workspaceState?.reviewStage && workspaceState.reviewStage !== expectedStage)) {
+      if (!canSync || (incomingWorkspace?.reviewStage && incomingWorkspace.reviewStage !== expectedStage)) {
         res.status(409).json({
           success: false,
           errorCode: 'REVIEW_STAGE_MISMATCH',
@@ -210,6 +224,18 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
         });
         return;
       }
+
+      const savedStudentRequests = portalState.studentApplications[id]?.supplementRequests;
+      const schoolRequests = isSchoolReview
+        ? mergeSchoolSupplementRequests(
+            incomingWorkspace?.supplementRequests,
+            savedStudentRequests,
+            current.workspaceState?.supplementRequests
+          )
+        : undefined;
+      const workspaceState = isSchoolReview && incomingWorkspace
+        ? { ...incomingWorkspace, supplementRequests: schoolRequests }
+        : incomingWorkspace;
 
       if (studentApplication && typeof studentApplication === 'object') {
         const existingStuApp = portalState.studentApplications[id] || {};
@@ -244,6 +270,12 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
           reviewStage: existingStuApp.reviewStage || expectedStage,
           status: existingStuApp.status || 'under_review',
           schoolPreliminaryStatus: current.schoolPreliminaryStatus,
+          ...(isSchoolReview && {
+            supplementRequests: mergeSchoolSupplementRequests(
+              studentApplication.supplementRequests,
+              savedStudentRequests
+            ),
+          }),
           criteria: preservedCriteria,
           otherAchievements: preservedOtherAchievements,
           applicationId: id,
@@ -252,20 +284,17 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
 
       const completedMap = workspaceState?.criterionCompletedMap || {};
       const conclusionsMap = workspaceState?.criterionConclusions || {};
-      const activeWaitingSupps = Array.isArray(workspaceState?.supplementRequests)
-        ? workspaceState.supplementRequests.filter(
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            (r: Record<string, any>) =>
-              r.status === 'active' && r.staffStatus === 'waiting_student'
-          )
-        : [];
-      const activeReturnedSupps = Array.isArray(workspaceState?.supplementRequests)
-        ? workspaceState.supplementRequests.filter(
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            (r: Record<string, any>) =>
-              r.status === 'active' && r.staffStatus === 'student_returned'
-          )
-        : [];
+      const requests = schoolRequests ?? (
+        Array.isArray(workspaceState?.supplementRequests) ? workspaceState.supplementRequests : []
+      );
+      const activeWaitingSupps = requests.filter(
+        (r: Record<string, any>) =>
+          r.staffStatus === 'waiting_student' && (r.status === 'active' || (isSchoolReview && r.status === 'completed'))
+      );
+      const activeReturnedSupps = requests.filter(
+        (r: Record<string, any>) =>
+          r.staffStatus === 'student_returned' && (r.status === 'active' || (isSchoolReview && r.status === 'completed'))
+      );
       const waitingSupp = activeWaitingSupps[0];
       const returnedSupp = activeReturnedSupps[0];
       const completedCount = Object.values(completedMap).filter(Boolean).length;
@@ -348,7 +377,11 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
         String(schoolPreliminaryStatus).toLowerCase()
       ) ? undefined : schoolPreliminaryStatus;
       const resolvedSchoolStatus = isSchoolReview
-        ? requestedSchoolStatus ||
+        ? waitingSupp
+          ? 'supplement_requested'
+          : returnedSupp
+          ? 'supplement_returned'
+          : requestedSchoolStatus ||
           (workflowStatus === 'review_completed'
             ? 'preliminary_completed'
             : workflowStatus === 'supplement_requested'
@@ -447,7 +480,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
             : current.schoolReviewSummary,
         supplementSummary: waitingSupp
           ? {
-              requestCount: (workspaceState?.supplementRequests || []).length || 1,
+              requestCount: requests.length || 1,
               activeStatus: 'waiting_student',
               latestRequest: {
                 ...waitingSupp,
@@ -456,7 +489,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
             }
           : returnedSupp
           ? {
-              requestCount: (workspaceState?.supplementRequests || []).length || 1,
+              requestCount: requests.length || 1,
               activeStatus: 'student_returned',
               returnedDaysAgo: 0,
               latestRequest: {
@@ -507,7 +540,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
         } else if (returnedSupp) {
           stuApp.status = 'supplement_sent';
         } else {
-          if (Array.isArray(stuApp.supplementRequests)) {
+          if (!isSchoolReview && Array.isArray(stuApp.supplementRequests)) {
             stuApp.supplementRequests = stuApp.supplementRequests.map(
               // eslint-disable-next-line @typescript-eslint/no-explicit-any
               (s: Record<string, any>) =>
