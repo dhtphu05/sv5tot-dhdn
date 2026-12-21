@@ -83,7 +83,12 @@ describe('Individual review workspace stages', () => {
     return { student: structuredClone(student), staff: structuredClone(staff) };
   }
 
-  function sync(id: string, role: Role, stage: 'SCHOOL' | 'CITY') {
+  function sync(
+    id: string,
+    role: Role,
+    stage: 'SCHOOL' | 'CITY',
+    details: Record<string, unknown> = {}
+  ) {
     return fetch(`${baseUrl}/individual/applications/${id}/review-workspace`, {
       method: 'PUT',
       headers: {
@@ -93,6 +98,7 @@ describe('Individual review workspace stages', () => {
       body: JSON.stringify({
         workspaceState: { reviewStage: stage, criterionCompletedMap: fiveCriteria },
         workflowStatus: 'review_completed',
+        ...details,
       }),
     });
   }
@@ -144,6 +150,40 @@ describe('Individual review workspace stages', () => {
     const record = portalState.individualStaffRecords.find(item => item.applicationId === id);
     assert.equal(record?.schoolPreliminaryStatus, 'supplement_requested');
     assert.equal(record?.supplementSummary?.activeStatus, 'waiting_student');
+  });
+
+  it('rejects a school supplement that was never created by the server', async () => {
+    const id = 'WORKSPACE-STALE-SCHOOL-SUPPLEMENT';
+    const beforeState = seed(id, 'SCHOOL');
+    const request = { id: 'sup-req-1234567890000', status: 'active', staffStatus: 'waiting_student' };
+    const response = await sync(id, 'SCHOOL_OFFICER', 'SCHOOL', {
+      workspaceState: { reviewStage: 'SCHOOL', supplementRequests: [request] },
+      studentSupplementCreated: request,
+    });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json() as { errorCode: string }).errorCode, 'SCHOOL_SUPPLEMENT_NOT_PERSISTED');
+    assert.deepEqual(portalState.studentApplications[id], beforeState.student);
+    assert.deepEqual(portalState.individualStaffRecords.find(record => record.applicationId === id), beforeState.staff);
+  });
+
+  it('keeps evidence already submitted and a newer draft when saving stale staff data', async () => {
+    const id = 'WORKSPACE-SCHOOL-RECENT-EVIDENCE';
+    const beforeState = seed(id, 'SCHOOL');
+    const saved = portalState.studentApplications[id];
+    saved.otherAchievements = [{ id: 'decl-1', evidenceFiles: [{ id: 'newly-submitted' }] }];
+    saved.pendingRevision = { criteria: [], otherAchievements: [{ id: 'decl-1', evidenceFiles: [{ id: 'draft-file' }] }] };
+    const currentEvidence = structuredClone(saved.otherAchievements);
+    const currentDraft = structuredClone(saved.pendingRevision);
+
+    const response = await sync(id, 'SCHOOL_OFFICER', 'SCHOOL', {
+      studentApplication: { ...beforeState.student, pendingRevision: { otherAchievements: [] } },
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(portalState.studentApplications[id].otherAchievements, currentEvidence);
+    assert.deepEqual(portalState.studentApplications[id].pendingRevision, currentDraft);
+    const record = portalState.individualStaffRecords.find(item => item.applicationId === id);
+    assert.deepEqual(record?.studentApplication?.otherAchievements, currentEvidence);
   });
 
   it('lets a city officer finish the five criteria after the school has forwarded the dossier', async () => {
