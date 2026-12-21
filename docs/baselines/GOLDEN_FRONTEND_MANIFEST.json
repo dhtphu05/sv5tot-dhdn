@@ -436,8 +436,8 @@
     },
     {
       "path": "src/App.tsx",
-      "sizeBytes": 65818,
-      "sha256": "a1cddddf1822cddac27403fd8d3fec713eddae60bafbb1593bd8165f9a2020d9"
+      "sizeBytes": 66010,
+      "sha256": "bc870b5edd75e483fa8ddddf949b821db04adff87df669eb01d3609a21248756"
     },
     {
       "path": "src/app/routing/initialSessionResolver.ts",
@@ -1541,8 +1541,8 @@
     },
     {
       "path": "src/features/staff-workflow/useStaffWorkflowCoordination.ts",
-      "sizeBytes": 57684,
-      "sha256": "4bf0599dbd64abebc33eac272b77b4f48ec4fab48e85a92a6caf4effd59235a2"
+      "sizeBytes": 62720,
+      "sha256": "f31517096861dd73fdaf1b029e295d7c104bb39964aaa0960d2a75b91a2725b8"
     },
     {
       "path": "src/features/student-application/useStudentDeclarationAndEvidenceModals.ts",
@@ -1616,8 +1616,8 @@
     },
     {
       "path": "src/pages/staff-portal/StaffPortalPage.tsx",
-      "sizeBytes": 25660,
-      "sha256": "4b9461c78b0fc556df6a211ded6fc499012dddc4dccaeb7c001e88298d89baa6"
+      "sizeBytes": 26911,
+      "sha256": "7fbb78947569468248f4581b1aaffbab1e86dbd1f5404a8f4ee69f1283701530"
     },
     {
       "path": "src/pages/student-portal/StudentPortalPage.tsx",

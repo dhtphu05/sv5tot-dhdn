@@ -83,7 +83,9 @@ it('loads small rows for 212 City dossiers and retrieves the complete workspace 
   test.diagnostic(`City list payload (212 dossiers): ${fullBytes} → ${Buffer.byteLength(body)} bytes`);
   assert.ok(fullBytes > 12_000_000);
 
-  const detail = await fetch(`${base}/${records[0].applicationId}/review-workspace`, { headers });
+  const detailUrl = `${base}/${records[0].applicationId}/review-workspace?view=city-queue`;
+  assert.equal((await fetch(detailUrl)).status, 401);
+  const detail = await fetch(detailUrl, { headers });
   assert.equal(detail.status, 200);
   const { data: workspace } = await detail.json();
   assert.equal(workspace.record.schoolReviewSummary.decisionDocumentMetadata.fileUrl, documentUrl);

@@ -77,6 +77,9 @@ export interface StaffPortalPageProps {
   isToolbarHidden: boolean;
   setIsToolbarHidden: React.Dispatch<React.SetStateAction<boolean>>;
   staffApplications: StaffApplicationRecord[];
+  cityQueueStatus: 'loading' | 'ready' | 'error' | null;
+  cityReviewStatus: 'loading' | 'ready' | 'error' | null;
+  retryCityReview: () => void;
   staffNotifications: StaffNotificationItem[];
   setStaffNotifications: React.Dispatch<
     React.SetStateAction<StaffNotificationItem[]>
@@ -301,6 +304,9 @@ export const StaffPortalPage: React.FC<StaffPortalPageProps> = ({
   isToolbarHidden,
   setIsToolbarHidden,
   staffApplications,
+  cityQueueStatus,
+  cityReviewStatus,
+  retryCityReview,
   staffNotifications,
   setStaffNotifications,
   committeeCasesMap,
@@ -460,7 +466,7 @@ export const StaffPortalPage: React.FC<StaffPortalPageProps> = ({
           updateBrowserUrl(getPathForStaffRoute(nextRoute));
         }}
         onLogout={handleOpenPublicFromDemo}
-        assignedCount={assignedCount}
+        assignedCount={cityQueueStatus && cityQueueStatus !== 'ready' ? 0 : assignedCount}
         attentionCount={attentionCount}
         supplementCount={supplementCount}
         unassignedCount={unassignedCount}
@@ -512,6 +518,23 @@ export const StaffPortalPage: React.FC<StaffPortalPageProps> = ({
               updateBrowserUrl('/staff/results');
             }}
           />
+        ) : staffRouteId === 'applications' && cityQueueStatus && cityQueueStatus !== 'ready' ? (
+          <p className="p-8" role={cityQueueStatus === 'error' ? 'alert' : 'status'}>
+            {cityQueueStatus === 'error'
+              ? 'Không tải được danh sách hồ sơ. Vui lòng tải lại trang.'
+              : 'Đang tải danh sách hồ sơ cá nhân…'}
+          </p>
+        ) : staffRouteId === 'application_review' && cityReviewStatus && cityReviewStatus !== 'ready' ? (
+          <div className="p-8">
+            {cityReviewStatus === 'error' ? (
+              <>
+                <p role="alert">Không tải được chi tiết hồ sơ.</p>
+                <button type="button" className="mt-3 text-[#0D78AE] underline" onClick={retryCityReview}>
+                  Thử lại
+                </button>
+              </>
+            ) : <p role="status">Đang tải hồ sơ và minh chứng…</p>}
+          </div>
         ) : staffRouteId === 'application_review' ? (
           <OfficerReviewWorkspace
             key={`${selectedStaffAppId}-${activeOfficerScenarioId}-${scenarioResetKey}`}

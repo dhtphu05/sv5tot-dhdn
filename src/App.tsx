@@ -410,6 +410,9 @@ export default function App() {
     initialHeroOfficerBundle,
     staffApplications,
     setStaffApplications,
+    cityQueueStatus,
+    cityReviewStatus,
+    retryCityReview,
     committeeCasesMap,
     staffNotifications,
     setStaffNotifications,
@@ -1603,6 +1606,9 @@ export default function App() {
         isToolbarHidden={isToolbarHidden}
         setIsToolbarHidden={setIsToolbarHidden}
         staffApplications={staffApplications}
+        cityQueueStatus={cityQueueStatus}
+        cityReviewStatus={cityReviewStatus}
+        retryCityReview={retryCityReview}
         staffNotifications={staffNotifications}
         setStaffNotifications={setStaffNotifications}
         committeeCasesMap={committeeCasesMap}
