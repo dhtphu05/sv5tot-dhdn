@@ -712,7 +712,8 @@ const CRITERION_SHORT_CODES: Record<CriterionDefinition['id'], string> = {
  */
 export function getApplicationCriteriaSummary(
   application: StaffApplicationRecord,
-  workspace?: ApplicationReviewWorkspaceState
+  workspace?: ApplicationReviewWorkspaceState,
+  options: { requireRecordedCriteria?: boolean } = {}
 ): ApplicationCriteriaSummary {
   const items: CompactCriterionOutcome[] = CRITERIA_LIST.map((crit) => {
     const cid = crit.id;
@@ -846,10 +847,11 @@ export function getApplicationCriteriaSummary(
 
     // 3. Fallbacks based on application-level status
     if (
-      application.schoolPreliminaryStatus === 'forwarded_to_city' ||
-      application.schoolReviewSummary?.status === 'preliminary_completed' ||
-      application.schoolPreliminaryStatus === 'preliminary_completed' ||
-      application.reviewedCriteriaCount >= 5
+      !options.requireRecordedCriteria &&
+      (application.schoolPreliminaryStatus === 'forwarded_to_city' ||
+        application.schoolReviewSummary?.status === 'preliminary_completed' ||
+        application.schoolPreliminaryStatus === 'preliminary_completed' ||
+        application.reviewedCriteriaCount >= 5)
     ) {
       return {
         criterionId: cid,

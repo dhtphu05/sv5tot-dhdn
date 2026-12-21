@@ -16,6 +16,7 @@ import {
   Sparkles,
   AlertCircle,
   FileText,
+  Download,
   UserCheck,
 } from 'lucide-react';
 import { formatAcademicYearLabel } from '@5tot/contracts';
@@ -44,6 +45,10 @@ import {
   SharedOperationalTable,
 } from '../shared/SharedOperationalTable';
 import { Button } from '../../../components/buttons/Button';
+import { buildSchoolPassingExport } from '../../export/schoolPassingExport';
+import { triggerBrowserDownload } from '../../export/exportGenerators';
+import { resolveDomainServices } from '../../../entities/services/modeResolver';
+import { isBackendMode } from '../../../shared/config/executionMode';
 import { ApplicationReviewWorkspaceState } from '../../reviewTypes';
 import { SchoolCollectiveConfirmationQueue } from './SchoolCollectiveConfirmationQueue';
 import { SchoolRecommendationModal } from './SchoolRecommendationModal';
@@ -117,6 +122,38 @@ export const SchoolBackofficeViews: React.FC<SchoolBackofficeViewsProps> = ({
     () => getSchoolRecommendationQueue(applications, userUnitId),
     [applications, userUnitId]
   );
+
+  const [isExportingPassing, setIsExportingPassing] = useState(false);
+  const [passingExportMessage, setPassingExportMessage] = useState<string | null>(null);
+
+  const handleExportPassing = async () => {
+    setIsExportingPassing(true);
+    setPassingExportMessage(null);
+    try {
+      const savedApplications = isBackendMode()
+        ? await resolveDomainServices().schoolReview.listSchoolQueue(currentUser.schoolReviewUnitId, 'summary')
+        : schoolApps.map(app => ({ ...app, workspaceState: schoolWorkspaces[app.applicationId] }));
+      const report = buildSchoolPassingExport({
+        applications: savedApplications,
+        officer: currentUser,
+        unitName,
+        schoolYear: activeSeasonCode,
+      });
+      if (!report) {
+        setPassingExportMessage('Chưa có hồ sơ đạt 5/5 theo kết quả sơ tuyển đã lưu.');
+        return;
+      }
+      const blob = new Blob([report.bytes.buffer as ArrayBuffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      triggerBrowserDownload(blob, report.filename);
+      setPassingExportMessage(`Đã xuất ${report.count} hồ sơ đạt 5/5.`);
+    } catch {
+      setPassingExportMessage('Chưa xuất được danh sách. Vui lòng thử lại.');
+    } finally {
+      setIsExportingPassing(false);
+    }
+  };
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [institutionFilter, setInstitutionFilter] = useState<string>('all');
@@ -746,7 +783,18 @@ export const SchoolBackofficeViews: React.FC<SchoolBackofficeViewsProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {activeRouteId === 'school_applications' && (
+            <Button
+              variant="secondary"
+              size="sm"
+              iconLeading={<Download size={14} />}
+              onClick={handleExportPassing}
+              disabled={isExportingPassing}
+            >
+              {isExportingPassing ? 'Đang xuất Excel…' : 'Xuất Excel đạt 5/5'}
+            </Button>
+          )}
           {recQueue.recommendedAwaitingForward.length > 0 && (
             <Button
               variant="secondary"
@@ -767,6 +815,10 @@ export const SchoolBackofficeViews: React.FC<SchoolBackofficeViewsProps> = ({
           </Button>
         </div>
       </div>
+
+      {activeRouteId === 'school_applications' && passingExportMessage && (
+        <p role="status" className="text-[13px] text-[#526B7C]">{passingExportMessage}</p>
+      )}
 
       {/* 5 Canonical Filter Tabs (LEAN-4.2) */}
       <div className="flex flex-wrap items-center gap-1.5">

@@ -264,6 +264,13 @@ export class PrismaSchoolForwardingBatchRepository implements ISchoolForwardingB
       if (Array.isArray(portalState?.individualStaffRecords)) {
         portalState.individualStaffRecords = portalState.individualStaffRecords.map((rec: any) => {
           if (!selectedSet.has(rec.applicationId)) return rec;
+          const saveSchoolCriteria =
+            !rec.schoolReviewSummary?.criteriaReviewSnapshot &&
+            !rec.schoolReviewSummary?.isForwardedToCity &&
+            rec.schoolPreliminaryStatus !== 'forwarded_to_city' &&
+            rec.currentReviewStage === 'SCHOOL' &&
+            (!rec.workspaceState?.reviewStage || rec.workspaceState.reviewStage === 'SCHOOL') &&
+            Array.isArray(rec.criteriaReview);
           const nextWorkspaceState = rec.workspaceState
             ? {
                 ...rec.workspaceState,
@@ -300,6 +307,9 @@ export class PrismaSchoolForwardingBatchRepository implements ISchoolForwardingB
             workspaceState: nextWorkspaceState,
             schoolReviewSummary: {
               ...(rec.schoolReviewSummary || {}),
+              ...(saveSchoolCriteria && {
+                criteriaReviewSnapshot: rec.criteriaReview.map((criterion: object) => ({ ...criterion })),
+              }),
               isForwardedToCity: true,
               recommendation: 'recommended',
               forwardedAt: nowIso,
