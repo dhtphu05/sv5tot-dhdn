@@ -23,6 +23,10 @@ import {
   collectCriterionDeclarations,
   ensureAllSubmittedApplicationsHaveStaffRecords,
 } from './domainPortal.individual.sync';
+import {
+  mergeSavedSchoolSupplementRequests,
+  mergeSchoolReviewStudentApplication,
+} from './domainPortal.schoolSupplementSync';
 
 export function registerIndividualReviewPortalRoutes(router: Router): void {
   router.get('/individual/applications', (_req: Request, res: Response): void => {
@@ -166,20 +170,6 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
     });
   });
 
-  function mergeSchoolSupplementRequests(
-    incoming: unknown,
-    ...savedLists: unknown[]
-  ): Record<string, any>[] {
-    const requests = new Map<string, Record<string, any>>();
-    for (const list of [incoming, ...savedLists]) {
-      if (!Array.isArray(list)) continue;
-      for (const request of list) {
-        if (typeof request?.id === 'string' && request.id) requests.set(request.id, request);
-      }
-    }
-    return [...requests.values()];
-  }
-
   router.put(
     '/individual/applications/:id/review-workspace',
     requireAllowedRoles('SCHOOL_OFFICER', 'CITY_OFFICER', 'CITY_MANAGER', 'ADMIN'),
@@ -225,20 +215,35 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
         return;
       }
 
-      const savedStudentRequests = portalState.studentApplications[id]?.supplementRequests;
+      const savedStudentApplication = portalState.studentApplications[id];
       const schoolRequests = isSchoolReview
-        ? mergeSchoolSupplementRequests(
+        ? mergeSavedSchoolSupplementRequests(
             incomingWorkspace?.supplementRequests,
-            savedStudentRequests,
+            savedStudentApplication?.supplementRequests,
             current.workspaceState?.supplementRequests
           )
         : undefined;
+      if (isSchoolReview && studentSupplementCreated &&
+          !schoolRequests?.some((request) => request.id === studentSupplementCreated.id)) {
+        res.status(409).json({
+          success: false,
+          errorCode: 'SCHOOL_SUPPLEMENT_NOT_PERSISTED',
+          error: 'Yêu cầu bổ sung chưa được lưu. Vui lòng tải lại hồ sơ.',
+        });
+        return;
+      }
       const workspaceState = isSchoolReview && incomingWorkspace
         ? { ...incomingWorkspace, supplementRequests: schoolRequests }
         : incomingWorkspace;
 
-      if (studentApplication && typeof studentApplication === 'object') {
-        const existingStuApp = portalState.studentApplications[id] || {};
+      if (schoolRequests && (savedStudentApplication || studentApplication)) {
+        portalState.studentApplications[id] = mergeSchoolReviewStudentApplication(
+          savedStudentApplication,
+          studentApplication || {},
+          schoolRequests
+        );
+      } else if (studentApplication && typeof studentApplication === 'object') {
+        const existingStuApp = savedStudentApplication || {};
         const preservedOtherAchievements =
           Array.isArray(studentApplication.otherAchievements) &&
           studentApplication.otherAchievements.length > 0
@@ -270,12 +275,6 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
           reviewStage: existingStuApp.reviewStage || expectedStage,
           status: existingStuApp.status || 'under_review',
           schoolPreliminaryStatus: current.schoolPreliminaryStatus,
-          ...(isSchoolReview && {
-            supplementRequests: mergeSchoolSupplementRequests(
-              studentApplication.supplementRequests,
-              savedStudentRequests
-            ),
-          }),
           criteria: preservedCriteria,
           otherAchievements: preservedOtherAchievements,
           applicationId: id,
@@ -373,9 +372,10 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
         };
       });
 
-      const requestedSchoolStatus = ['forwarded_to_city', 'school_forwarded'].includes(
-        String(schoolPreliminaryStatus).toLowerCase()
-      ) ? undefined : schoolPreliminaryStatus;
+      const requestedSchoolStatus = [
+        'forwarded_to_city', 'school_forwarded', 'supplement_requested', 'supplement_returned',
+        'school_supplement_requested', 'school_supplement_resubmitted',
+      ].includes(String(schoolPreliminaryStatus).toLowerCase()) ? undefined : schoolPreliminaryStatus;
       const resolvedSchoolStatus = isSchoolReview
         ? waitingSupp
           ? 'supplement_requested'
@@ -384,8 +384,6 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
           : requestedSchoolStatus ||
           (workflowStatus === 'review_completed'
             ? 'preliminary_completed'
-            : workflowStatus === 'supplement_requested'
-            ? 'supplement_requested'
             : workflowStatus === 'under_review' &&
               (!current.schoolPreliminaryStatus ||
                 current.schoolPreliminaryStatus === 'pending_intake' ||
@@ -508,7 +506,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
 
       portalState.individualStaffRecords[idx] = updated;
 
-      if (studentSupplementCreated && portalState.studentApplications[id]) {
+      if (!isSchoolReview && studentSupplementCreated && portalState.studentApplications[id]) {
         const stuApp = portalState.studentApplications[id];
         const existingSupps = Array.isArray(stuApp.supplementRequests)
           ? stuApp.supplementRequests

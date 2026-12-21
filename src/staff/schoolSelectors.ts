@@ -706,6 +706,8 @@ const CRITERION_SHORT_CODES: Record<CriterionDefinition['id'], string> = {
   integration: 'HN',
 };
 
+const SCHOOL_SUPPLEMENT_RETURNED_LABEL = 'Đã bổ sung · Chờ xét lại';
+
 /**
  * Returns a compact 5-criterion summary for an application in School Preliminary Review.
  * Evaluates each of the 5 canonical criteria independently (Pass, Fail, Supplement, Under Review, Unreviewed).
@@ -730,14 +732,15 @@ export function getApplicationCriteriaSummary(
       );
 
       if (critSupplements.length > 0) {
+        const stillWaitingForStudent = critSupplements.some((s) => s.staffStatus !== 'student_returned');
         return {
           criterionId: cid,
           criterionNumber: crit.number,
           shortCode,
           name: crit.name,
-          status: 'supplement',
-          statusLabel: 'Chờ bổ sung',
-          dotColor: '#D97706',
+          status: stillWaitingForStudent ? 'supplement' : 'under_review',
+          statusLabel: stillWaitingForStudent ? 'Chờ bổ sung' : SCHOOL_SUPPLEMENT_RETURNED_LABEL,
+          dotColor: stillWaitingForStudent ? '#D97706' : '#0284C7',
         };
       }
 
@@ -887,6 +890,8 @@ export function getApplicationCriteriaSummary(
     statusBadgeText = `Đạt ${passedCount}/5 (${failedCount} Chưa đạt)`;
   } else if (supplementCount > 0) {
     statusBadgeText = `Đạt ${passedCount}/5 (${supplementCount} Cần bổ sung)`;
+  } else if (items.some((item) => item.statusLabel === SCHOOL_SUPPLEMENT_RETURNED_LABEL)) {
+    statusBadgeText = `Đạt ${passedCount}/5 (${SCHOOL_SUPPLEMENT_RETURNED_LABEL})`;
   } else if (reviewedCount > 0) {
     statusBadgeText = `Đã xét ${reviewedCount}/5 tiêu chí`;
   }

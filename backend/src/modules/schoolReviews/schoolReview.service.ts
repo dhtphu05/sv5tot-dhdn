@@ -249,7 +249,7 @@ export class SchoolReviewService {
           studentApp.supplementRequests = [];
         }
         const existingIdx = studentApp.supplementRequests.findIndex(
-          (r: any) => r.id === supplement.id || (data.targetDeclarationId && r.declarationId === data.targetDeclarationId)
+          (r: any) => r.id === supplement.id
         );
         if (existingIdx >= 0) {
           studentApp.supplementRequests[existingIdx] = mappedSup;
@@ -284,7 +284,7 @@ export class SchoolReviewService {
           staffRec.workspaceState.supplementRequests = [];
         }
         const wsIdx = staffRec.workspaceState.supplementRequests.findIndex(
-          (r: any) => r.id === supplement.id || (data.targetDeclarationId && r.declarationId === data.targetDeclarationId)
+          (r: any) => r.id === supplement.id
         );
         if (wsIdx >= 0) {
           staffRec.workspaceState.supplementRequests[wsIdx] = mappedSup;
