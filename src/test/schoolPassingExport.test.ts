@@ -16,10 +16,10 @@ const officer: StaffUser = {
   schoolReviewUnitId: 'unit-ued',
 };
 const passing: StaffCriterionReviewSummary[] = (
-  ['ethics', 'academic', 'physical', 'volunteer', 'integration'] as const
-).map((criterionId, index) => ({
+  [['ethics', 1], ['academic', 2], ['physical', 3], ['volunteer', 4], ['integration', 5]] as const
+).map(([criterionId, criterionNumber]) => ({
   criterionId,
-  criterionNumber: index + 1,
+  criterionNumber,
   criterionName: criterionId,
   status: 'reviewed',
   declaredCount: 1,
