@@ -29,22 +29,24 @@ import { saveEvidenceFile } from '../../staff/demoEvidenceStorage';
 import { isBackendMode } from '../../shared/config/executionMode';
 import { resolveDomainServices } from '../../entities/services';
 
-function syncSingleDeclarationToBackend(
+async function syncSingleDeclarationToBackend(
   nextApp: StudentApplicationData,
   reqId: string,
   targetDeclId?: string
-): void {
-  if (!isBackendMode() || !nextApp.applicationId) return;
+): Promise<StudentApplicationData> {
+  if (!isBackendMode()) return nextApp;
+  const failed = 'Chưa thể lưu bản nháp. Vui lòng kiểm tra lại kê khai và thử lại.';
+  if (!nextApp.applicationId) throw new Error(failed);
   const { criterion, requirement } = findCriterionAndRequirementById(
     nextApp,
     reqId
   );
-  if (!criterion || !requirement) return;
+  if (!criterion || !requirement) throw new Error(failed);
   const decl = targetDeclId
     ? requirement.declarations.find((d) => d.id === targetDeclId)
     : requirement.declarations[requirement.declarations.length - 1];
-  if (!decl) return;
-  resolveDomainServices()
+  if (!decl) throw new Error(failed);
+  const saved = await resolveDomainServices()
     .individual.saveDeclaration({
       applicationId: nextApp.applicationId,
       criterionId: criterion.id,
@@ -56,8 +58,9 @@ function syncSingleDeclarationToBackend(
         email: nextApp.student?.email,
         role: 'STUDENT',
       },
-    })
-    .catch(() => {});
+    });
+  if (saved?.applicationId !== nextApp.applicationId) throw new Error(failed);
+  return { ...nextApp, draftEvidenceIds: saved.draftEvidenceIds };
 }
 
 interface UseStudentDeclarationAndEvidenceModalsParams {
@@ -95,8 +98,9 @@ interface UseStudentDeclarationAndEvidenceModalsParams {
     declId: string,
     taggedFiles: ApplicationEvidence[]
   ) => void;
-  recordSupplementEvidenceRemoved: (removedFileName: string) => void;
+  recordSupplementEvidenceRemoved: (reqId: string, declId: string, fileId: string) => void;
   showToast: (msg: string, durationMs?: number) => void;
+  setSubmissionError: (message: string | null) => void;
 }
 
 export function useStudentDeclarationAndEvidenceModals({
@@ -114,6 +118,7 @@ export function useStudentDeclarationAndEvidenceModals({
   recordSupplementEvidenceAdded,
   recordSupplementEvidenceRemoved,
   showToast,
+  setSubmissionError,
 }: UseStudentDeclarationAndEvidenceModalsParams) {
   const defaultEthicsCriterion =
     initialData.criteria.find((c) => c.id === 'ethics') || null;
@@ -224,7 +229,7 @@ export function useStudentDeclarationAndEvidenceModals({
     });
   };
 
-  const handleSaveDeclarationFromModal = (
+  const handleSaveDeclarationFromModal = async (
     reqId: string,
     declData: {
       value: string;
@@ -236,18 +241,15 @@ export function useStudentDeclarationAndEvidenceModals({
     existingDeclId?: string
   ) => {
     const isSupplementActive = submissionState === 'supplement_required';
-    setApplication((prev) => {
-      const nextApp = applySaveDeclarationMutation(
-        prev,
-        reqId,
-        declData,
-        evidenceFiles,
-        existingDeclId,
-        isSupplementActive
-      );
-      syncSingleDeclarationToBackend(nextApp, reqId, existingDeclId);
-      return nextApp;
-    });
+    const existing = findCriterionAndRequirementById(application, reqId).requirement
+      ?.declarations.find(d => d.id === existingDeclId)?.evidenceFiles || [];
+    const newlyAdded = evidenceFiles.filter(f => !existing.some(old => old.id === f.id));
+    const nextApp = await syncSingleDeclarationToBackend(applySaveDeclarationMutation(
+      application, reqId, declData,
+      isSupplementActive ? [...existing, ...newlyAdded] : evidenceFiles,
+      existingDeclId, isSupplementActive
+    ), reqId, existingDeclId);
+    setApplication(nextApp);
 
     if (existingDeclId) {
       recordSupplementDeclarationEdit(
@@ -256,34 +258,26 @@ export function useStudentDeclarationAndEvidenceModals({
         declData.value,
         declData.detail
       );
-      if (isSupplementActive && evidenceFiles.length > 0) {
-        const newlyAdded = evidenceFiles.filter((f) => f.isNewlyAddedSupplement);
-        if (newlyAdded.length > 0) {
-          recordSupplementEvidenceAdded(reqId, existingDeclId, newlyAdded);
-        }
+      if (isSupplementActive && newlyAdded.length > 0) {
+        recordSupplementEvidenceAdded(reqId, existingDeclId, newlyAdded);
       }
-      showToast('Đã lưu thay đổi');
+      showToast(isSupplementActive ? 'Đã lưu nháp. Hãy bấm “Gửi bổ sung” để gửi cho cán bộ.' : 'Đã lưu thay đổi');
     } else {
       if (isSupplementActive) {
-        recordSupplementDeclarationEdit(
-          reqId,
-          `decl-${Date.now()}`,
-          declData.value,
-          declData.detail
-        );
-        if (evidenceFiles.length > 0) {
-          recordSupplementEvidenceAdded(reqId, `decl-${Date.now()}`, evidenceFiles);
+        const decl = findCriterionAndRequirementById(nextApp, reqId).requirement?.declarations.at(-1);
+        if (decl) {
+          recordSupplementDeclarationEdit(reqId, decl.id, declData.value, declData.detail);
+          if (evidenceFiles.length) recordSupplementEvidenceAdded(reqId, decl.id, evidenceFiles);
         }
       }
       setHighlightedRequirementId(reqId);
       setTimeout(() => setHighlightedRequirementId(null), 2500);
-      showToast('Đã thêm kê khai');
+      showToast(isSupplementActive ? 'Đã lưu nháp. Hãy bấm “Gửi bổ sung” để gửi cho cán bộ.' : 'Đã thêm kê khai');
     }
   };
 
-  const handleSaveEvidenceFromModal = (newFiles: ApplicationEvidence[]) => {
-    const { reqId, declId } = addEvidenceModalState;
-    if (!reqId || !declId) return;
+  const appendEvidence = async (reqId: string, declId: string, newFiles: ApplicationEvidence[]) => {
+    if (!reqId || !declId) throw new Error('Vui lòng mở lại mục cần thêm minh chứng.');
 
     const isSupplementActive = submissionState === 'supplement_required';
     const taggedFiles = newFiles.map((f) => ({
@@ -293,142 +287,90 @@ export function useStudentDeclarationAndEvidenceModals({
         : f.isNewlyAddedSupplement,
     }));
 
-    setApplication((prev) => {
-      const nextApp = applyAppendEvidenceFilesMutation(
-        prev,
-        reqId,
-        declId,
-        taggedFiles,
-        (isSupplementActive ? 'supplement' : 'ready') as RequirementStatus
-      );
-      syncSingleDeclarationToBackend(nextApp, reqId, declId);
-      return nextApp;
-    });
-
+    const nextApp = applyAppendEvidenceFilesMutation(
+      application, reqId, declId, taggedFiles,
+      (isSupplementActive ? 'supplement' : 'ready') as RequirementStatus
+    );
+    setApplication(await syncSingleDeclarationToBackend(nextApp, reqId, declId));
     recordSupplementEvidenceAdded(reqId, declId, taggedFiles);
-    showToast(`Đã thêm ${newFiles.length} minh chứng`);
+    showToast(isSupplementActive
+      ? 'Đã lưu minh chứng vào bản nháp. Hãy bấm “Gửi bổ sung” để gửi cho cán bộ.'
+      : `Đã thêm ${newFiles.length} minh chứng`);
   };
 
-  const handleAddEvidence = (
+  const handleSaveEvidenceFromModal = (newFiles: ApplicationEvidence[]) =>
+    appendEvidence(addEvidenceModalState.reqId, addEvidenceModalState.declId, newFiles);
+
+  const handleAddEvidence = async (
     reqId: string,
     declId: string,
     files: FileList | File[]
   ) => {
-    const isSupplementActive = submissionState === 'supplement_required';
-    const newFiles: ApplicationEvidence[] = Array.from(files).map((f, i) => {
-      const ext = f.name.split('.').pop()?.toLowerCase() || 'pdf';
-      const sizeStr =
-        f.size > 1024 * 1024
-          ? `${(f.size / (1024 * 1024)).toFixed(1)} MB`
-          : `${Math.max(1, Math.round(f.size / 1024))} KB`;
-      const evId = `ev-uploaded-${Date.now()}-${i}`;
-      const objectUrl =
-        typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
-          ? URL.createObjectURL(f)
-          : undefined;
-      saveEvidenceFile(evId, f, f.name, ext, {
-        size: sizeStr,
-        reqId,
-        applicationId: application.applicationId,
-      }).catch(() => {});
-
-      return {
-        id: evId,
-        name: f.name,
-        fileType: ext,
-        size: sizeStr,
-        uploadedAt: new Date().toLocaleDateString('vi-VN'),
-        status: 'ready',
-        isNewlyAddedSupplement: isSupplementActive,
-        url: objectUrl,
-      };
-    });
-
-    const { criterion, requirement } = findCriterionAndRequirementById(
-      application,
-      reqId
-    );
-    const decl = requirement?.declarations.find((d) => d.id === declId);
-    syncEvidenceFilesToPersonalLibrary(newFiles, {
-      criterionId: criterion?.id || 'academic',
-      criterionName: criterion?.name || 'Kho cá nhân',
-      title: decl?.value || requirement?.title || 'Minh chứng đính kèm',
-    });
-
-    setApplication((prev) => {
-      const nextApp = applyAppendEvidenceFilesMutation(
-        prev,
-        reqId,
-        declId,
-        newFiles
-      );
-      syncSingleDeclarationToBackend(nextApp, reqId, declId);
-      return nextApp;
-    });
-
-    if (isSupplementActive) {
-      recordSupplementEvidenceAdded(reqId, declId, newFiles);
+    try {
+      const newFiles = await Promise.all(Array.from(files).map(async (file, i): Promise<ApplicationEvidence> => {
+        const fileType = file.name.split('.').pop()?.toLowerCase() || 'pdf';
+        const size = file.size > 1024 * 1024
+          ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+        const id = `ev-uploaded-${Date.now()}-${i}`;
+        await saveEvidenceFile(id, file, file.name, fileType, {
+          size, reqId, applicationId: application.applicationId,
+          requireConfirmation: isBackendMode(),
+        });
+        return {
+          id, name: file.name, fileType, size,
+          uploadedAt: new Date().toLocaleDateString('vi-VN'),
+          status: 'ready',
+          url: URL.createObjectURL?.(file),
+        };
+      }));
+      await appendEvidence(reqId, declId, newFiles);
+      const { criterion, requirement } = findCriterionAndRequirementById(application, reqId);
+      const decl = requirement?.declarations.find((d) => d.id === declId);
+      syncEvidenceFilesToPersonalLibrary(newFiles, {
+        criterionId: criterion?.id || 'academic',
+        criterionName: criterion?.name || 'Kho cá nhân',
+        title: decl?.value || requirement?.title || 'Minh chứng đính kèm',
+      });
+    } catch {
+      setSubmissionError('Chưa lưu được minh chứng. Vui lòng kiểm tra tệp và thử lại.');
     }
   };
 
-  const handleDeleteEvidence = (
+  const handleDeleteEvidence = async (
     reqId: string,
     declId: string,
     fileId: string
   ) => {
-    let removedFileName = '';
-    setApplication((prev) => {
-      if (reqId === 'other-achievements-general') {
-        const nextApp = {
-          ...prev,
-          otherAchievements: (prev.otherAchievements || []).map((d) => {
-            if (d.id !== declId) return d;
-            const targetFile = (d.evidenceFiles || []).find(
-              (f) => f.id === fileId
-            );
-            if (targetFile) {
-              removedFileName = targetFile.name;
-            }
-            return {
-              ...d,
-              evidenceFiles: (d.evidenceFiles || []).filter(
-                (f) => f.id !== fileId
-              ),
-            };
-          }),
+    const isSupplement = submissionState === 'supplement_required';
+    const target = findCriterionAndRequirementById(application, reqId).requirement
+      ?.declarations.find(d => d.id === declId)?.evidenceFiles.find(f => f.id === fileId);
+    if (isSupplement && (!target || !application.draftEvidenceIds?.includes(fileId))) {
+      throw new Error('Chỉ có thể gỡ tệp thuộc bản nháp bổ sung. Vui lòng tải lại hồ sơ.');
+    }
+    const detach = (d: ApplicationDeclaration) => d.id !== declId ? d : {
+      ...d, evidenceFiles: (d.evidenceFiles || []).filter(f => f.id !== fileId),
+    };
+    const nextApp = reqId === 'other-achievements-general'
+      ? { ...application, otherAchievements: (application.otherAchievements || []).map(detach) }
+      : {
+          ...application,
+          criteria: syncCriteriaWithUpdate(application.criteria, reqId, req => ({
+            ...req, declarations: req.declarations.map(detach),
+          })),
         };
-        syncSingleDeclarationToBackend(nextApp, reqId, declId);
-        return nextApp;
-      }
-      const nextApp = {
-        ...prev,
-        criteria: syncCriteriaWithUpdate(prev.criteria, reqId, (req) => ({
-          ...req,
-          declarations: req.declarations.map((d) => {
-            if (d.id !== declId) return d;
-            const targetFile = d.evidenceFiles.find((f) => f.id === fileId);
-            if (
-              submissionState === 'supplement_required' &&
-              targetFile &&
-              !targetFile.isNewlyAddedSupplement
-            ) {
-              return d;
-            }
-            if (targetFile) {
-              removedFileName = targetFile.name;
-            }
-            return {
-              ...d,
-              evidenceFiles: d.evidenceFiles.filter((f) => f.id !== fileId),
-            };
-          }),
-        })),
-      };
-      syncSingleDeclarationToBackend(nextApp, reqId, declId);
-      return nextApp;
-    });
-
-    recordSupplementEvidenceRemoved(removedFileName);
+    try {
+      const saved = await syncSingleDeclarationToBackend(nextApp, reqId, declId);
+      setApplication(saved);
+      setAddEvidenceModalState(prev => prev.reqId === reqId && prev.declId === declId
+        ? { ...prev, existingFiles: prev.existingFiles?.filter(f => f.id !== fileId) }
+        : prev);
+      recordSupplementEvidenceRemoved(reqId, declId, fileId);
+    } catch {
+      const message = 'Chưa gỡ được tệp khỏi bản nháp. Vui lòng thử lại.';
+      if (isSupplement) throw new Error(message);
+      setSubmissionError(message);
+    }
   };
 
   return {

@@ -9,6 +9,7 @@
  */
 
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import { isStudentVisibleSupplement } from './components/supplement/supplementHelpers';
 import { NotificationFilterTab } from './components/notifications/StudentNotificationsView';
 import {
   StudentNotificationItem,
@@ -721,6 +722,7 @@ export default function App() {
           ? hydratedApp.supplementRequests
           : [];
         rawSupps.forEach((sr: Record<string, any>, idx: number) => {
+          if (!isStudentVisibleSupplement(sr)) return;
           const isResolved =
             sr.status === 'completed' ||
             sr.status === 'resolved' ||
@@ -928,7 +930,7 @@ export default function App() {
           })
         : sharedApplication;
 
-    const effectiveSupplementRequests =
+    const rawSupplementRequests =
       Array.isArray(effectiveSharedApp.supplementRequests) &&
       effectiveSharedApp.supplementRequests.length > 0
         ? effectiveSharedApp.supplementRequests
@@ -940,6 +942,7 @@ export default function App() {
         : (!studentIdentity.studentId || studentIdentity.studentId === '102220123') && homeScenario === 'state_h_supplement_active'
         ? base.supplementRequests
         : [];
+    const effectiveSupplementRequests = rawSupplementRequests.filter(isStudentVisibleSupplement);
 
     return {
       ...base,

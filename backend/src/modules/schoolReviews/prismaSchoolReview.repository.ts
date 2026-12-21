@@ -418,7 +418,7 @@ export class PrismaSchoolReviewRepository implements ISchoolReviewRepository {
     });
     const resolvedAppId = targetApp?.id || data.applicationId;
 
-    const created = (await prisma.supplementRequest.create({
+    const createRequest = prisma.supplementRequest.create({
       data: {
         track: 'INDIVIDUAL',
         stage: 'SCHOOL',
@@ -438,10 +438,9 @@ export class PrismaSchoolReviewRepository implements ISchoolReviewRepository {
       include: {
         responses: true,
       },
-    })) as RawSupplementRequestRecord;
+    });
 
-    // Increment openSupplementCount and transition application to SCHOOL_SUPPLEMENT_REQUESTED
-    await prisma.individualApplication.update({
+    const incrementCount = prisma.individualApplication.update({
       where: { id: resolvedAppId },
       data: {
         schoolPreliminaryStatus: 'SCHOOL_SUPPLEMENT_REQUESTED',
@@ -449,6 +448,7 @@ export class PrismaSchoolReviewRepository implements ISchoolReviewRepository {
       },
     });
 
+    const [created] = await prisma.$transaction([createRequest, incrementCount]);
     return this.mapSupplementRequest(created);
   }
 
@@ -496,37 +496,42 @@ export class PrismaSchoolReviewRepository implements ISchoolReviewRepository {
     note?: string
   ): Promise<SupplementRequestDto> {
     const prisma = await this.getPrisma();
-    const updated = (await prisma.supplementRequest.update({
-      where: { id },
-      data: {
-        status,
-        resolvedByUserId,
-        resolvedAt: new Date(),
-        resolutionNote: note || null,
-      },
-      include: { responses: true },
-    })) as RawSupplementRequestRecord;
-
-    // Recalculate open supplement count on application
-    if (updated.individualApplicationId) {
-      const remainingOpen = await prisma.supplementRequest.count({
+    return prisma.$transaction(async tx => {
+      const changed = await tx.supplementRequest.updateMany({
         where: {
-          individualApplicationId: updated.individualApplicationId,
-          status: 'OPEN',
+          id, stage: 'SCHOOL', track: 'INDIVIDUAL',
+          ...(status === 'CANCELLED'
+            ? { status: 'OPEN', responses: { none: {} } }
+            : { status: { in: ['OPEN', 'RESUBMITTED'] } }),
         },
+        data: { status, resolvedByUserId, resolvedAt: new Date(), resolutionNote: note || null },
+      });
+      if (!changed.count) throw ApiError.conflict('Yêu cầu đã được xử lý. Vui lòng tải lại hồ sơ.', 'SUPPLEMENT_NOT_OPEN');
+      const updated = await tx.supplementRequest.findUniqueOrThrow({ where: { id }, include: { responses: true } });
+      const appId = updated.individualApplicationId;
+      // Serialize recounts against sibling requests and recheck the forwarding guard under the row lock.
+      const [app] = await tx.$queryRaw`
+        SELECT "schoolPreliminaryStatus" FROM "IndividualApplication"
+        WHERE id = ${appId} AND "currentReviewStage" = 'SCHOOL_PRELIMINARY' AND "forwardingBatchId" IS NULL
+        FOR UPDATE`;
+      if (!app || app.schoolPreliminaryStatus === 'FORWARDED_TO_CITY') {
+        throw ApiError.conflict('Hồ sơ không còn ở cấp Trường.', 'APPLICATION_ALREADY_FORWARDED');
+      }
+      const pending = await tx.supplementRequest.findMany({
+        where: { individualApplicationId: appId, stage: 'SCHOOL', status: { in: ['OPEN', 'RESUBMITTED'] } },
+        select: { status: true },
+      });
+      const openSupplementCount = pending.filter((s: { status: string }) => s.status === 'OPEN').length;
+      const nextStatus = openSupplementCount ? 'SCHOOL_SUPPLEMENT_REQUESTED' :
+        pending.length ? 'SCHOOL_SUPPLEMENT_RESUBMITTED' : 'SCHOOL_IN_REVIEW';
+      const recommended = ['ELIGIBLE_FOR_CITY', 'NOT_ELIGIBLE_AT_SCHOOL'].includes(app.schoolPreliminaryStatus);
+      await tx.individualApplication.update({
+        where: { id: appId },
+        data: { openSupplementCount, ...(!recommended && { schoolPreliminaryStatus: nextStatus }) },
       });
 
-      const nextStatus = remainingOpen > 0 ? 'SCHOOL_SUPPLEMENT_REQUESTED' : 'SCHOOL_IN_REVIEW';
-      await prisma.individualApplication.update({
-        where: { id: updated.individualApplicationId },
-        data: {
-          openSupplementCount: remainingOpen,
-          schoolPreliminaryStatus: nextStatus,
-        },
-      });
-    }
-
-    return this.mapSupplementRequest(updated);
+      return this.mapSupplementRequest(updated);
+    });
   }
 
   public async createSupplementResponse(data: {
@@ -537,42 +542,22 @@ export class PrismaSchoolReviewRepository implements ISchoolReviewRepository {
     attachedEvidenceIds: string[];
   }): Promise<SupplementResponseDto> {
     const prisma = await this.getPrisma();
-    const created = (await prisma.supplementResponse.create({
-      data: {
-        supplementRequestId: data.supplementRequestId,
-        responderUserId: data.responderUserId,
-        responderNameSnapshot: data.responderNameSnapshot,
-        explanationNote: data.explanationNote,
-        attachedEvidenceIds: data.attachedEvidenceIds,
-      },
-    })) as RawSupplementResponseRecord;
-
-    // Mark request as RESUBMITTED
-    const req = (await prisma.supplementRequest.update({
-      where: { id: data.supplementRequestId },
-      data: { status: 'RESUBMITTED' },
-      select: { individualApplicationId: true },
-    })) as { individualApplicationId: string | null };
-
-    // Update application preliminary status to SCHOOL_SUPPLEMENT_RESUBMITTED
-    if (req.individualApplicationId) {
-      await prisma.individualApplication.update({
-        where: { id: req.individualApplicationId },
-        data: {
-          schoolPreliminaryStatus: 'SCHOOL_SUPPLEMENT_RESUBMITTED',
-        },
+    return prisma.$transaction(async tx => {
+      const changed = await tx.supplementRequest.updateMany({
+        where: { id: data.supplementRequestId, stage: 'SCHOOL', track: 'INDIVIDUAL', status: 'OPEN' },
+        data: { status: 'RESUBMITTED' },
       });
-    }
-
-    return {
-      id: created.id,
-      supplementRequestId: created.supplementRequestId,
-      responderUserId: created.responderUserId,
-      responderNameSnapshot: created.responderNameSnapshot,
-      explanationNote: created.explanationNote,
-      attachedEvidenceIds: created.attachedEvidenceIds,
-      respondedAt: created.respondedAt,
-    };
+      if (!changed.count) throw ApiError.conflict('Yêu cầu không còn mở.', 'SUPPLEMENT_NOT_OPEN');
+      const req = await tx.supplementRequest.findUniqueOrThrow({
+        where: { id: data.supplementRequestId },
+        select: { individualApplicationId: true },
+      });
+      await tx.individualApplication.update({
+        where: { id: req.individualApplicationId },
+        data: { schoolPreliminaryStatus: 'SCHOOL_SUPPLEMENT_RESUBMITTED' },
+      });
+      return tx.supplementResponse.create({ data });
+    });
   }
 
   public async saveSchoolRecommendation(

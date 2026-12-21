@@ -8,6 +8,11 @@
 import { getEnvironment } from '../../config/environment';
 import { dbManager, executeWithNeonRetry } from '../../shared/database/prismaClient';
 import { defaultPasswordHasher } from '../auth/passwordHasher';
+import { ApiError } from '../../shared/errors/apiError';
+import { logger } from '../../shared/logging/logger';
+import { deadlineFields, recordSupplement, type SupplementReturn } from './domainPortal.supplementTarget';
+import { mergePortalSupplementRequests } from './domainPortal.individual.sync';
+import type { PrismaTransactionScope } from '@prisma/client';
 import {
   portalState,
   SCHOOL_UNIT_MAP,
@@ -100,20 +105,70 @@ async function upsertPersistentRecord(
     if (payload) lastSyncedObjectRef.set(cacheKey, payload);
     return false;
   }
-  await prisma.$executeRawUnsafe(
-    `
-      INSERT INTO "portal_persistent_records" ("collection", "record_key", "payload", "updated_at")
-      VALUES ($1, $2, $3::jsonb, NOW())
-      ON CONFLICT ("collection", "record_key")
-      DO UPDATE SET "payload" = EXCLUDED."payload", "updated_at" = NOW()
-    `,
-    collection,
-    recordKey,
-    jsonText
-  );
+  await writePersistentRecord(prisma, collection, recordKey, jsonText);
   lastSyncedPayloadHash.set(cacheKey, jsonText);
   if (payload) lastSyncedObjectRef.set(cacheKey, payload);
   return true;
+}
+
+async function writePersistentRecord(
+  prisma: PrismaTransactionScope,
+  collection: string,
+  recordKey: string,
+  jsonText: string
+): Promise<void> {
+  await prisma.$executeRaw`
+      INSERT INTO "portal_persistent_records" ("collection", "record_key", "payload", "updated_at")
+      VALUES (${collection}, ${recordKey}, ${jsonText}::jsonb, NOW())
+      ON CONFLICT ("collection", "record_key")
+      DO UPDATE SET "payload" = EXCLUDED."payload", "updated_at" = NOW()
+    `;
+}
+
+type SubmissionRecord = {
+  collection: 'student_application' | 'staff_record' | 'collective_application' | 'white_bird_application';
+  key: string;
+  payload: unknown;
+};
+
+export async function persistPortalSubmission(
+  records: SubmissionRecord[],
+  publish: () => void,
+  supplement?: SupplementReturn
+): Promise<void> {
+  if (isTestRuntime()) {
+    publish();
+    return;
+  }
+  if (!isNeonDbSyncEnabled()) {
+    throw ApiError.serviceUnavailable('Cơ sở dữ liệu chưa sẵn sàng ghi nhận hồ sơ. Vui lòng thử lại.', 'SUBMISSION_STORAGE_UNAVAILABLE');
+  }
+
+  // Serialize with the background writer so it cannot overwrite a newer confirmed submission.
+  const persist = async () => {
+    const snapshots = records.map((record) => ({ ...record, json: JSON.stringify(record.payload) }));
+    try {
+      const prisma = await dbManager.getClient();
+      await ensurePortalDbSchema(prisma);
+      await prisma.$transaction(async (tx) => {
+        for (const { collection, key, json } of snapshots) {
+          await writePersistentRecord(tx, collection, key, json);
+        }
+        if (supplement) await recordSupplement(tx, supplement);
+      });
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      logger.warn('Portal submission storage failed', { error: error instanceof Error ? error.name : 'Unknown' });
+      throw ApiError.serviceUnavailable('Chưa ghi nhận được hồ sơ. Vui lòng thử nộp lại.', 'SUBMISSION_STORAGE_UNAVAILABLE');
+    }
+    for (const { collection, key, json } of snapshots) {
+      lastSyncedPayloadHash.set(`${collection}:${key}`, json);
+    }
+    publish();
+  };
+  const writing = (activeSyncPromise || Promise.resolve()).then(persist, persist);
+  activeSyncPromise = writing.catch(() => {});
+  await writing;
 }
 
 function isDraftAppStatus(status?: string | null, schoolPreliminaryStatus?: string | null): boolean {
@@ -301,7 +356,7 @@ async function syncStudentApplicationToRelationalTables(prisma: any, app: Record
 
   // 1. Ensure Active Season exists (cached after first lookup to avoid 2 DB round-trips per app)
   const seasonId = 'season-2025-2026';
-  if (!cachedActiveSeasonId) {
+  if (!app.seasonId && !cachedActiveSeasonId) {
     const upsertedSeason = await prisma.awardSeason
       .upsert({
         where: { code: '2025-2026' },
@@ -321,7 +376,7 @@ async function syncStudentApplicationToRelationalTables(prisma: any, app: Record
       .catch(() => null);
     cachedActiveSeasonId = upsertedSeason?.id || seasonId;
   }
-  const effectiveSeasonId = cachedActiveSeasonId;
+  const effectiveSeasonId = app.seasonId || cachedActiveSeasonId;
 
   // 2. Ensure Student User exists in PostgreSQL `User` table
   let user = await prisma.user.findFirst({
@@ -481,6 +536,13 @@ async function syncStudentApplicationToRelationalTables(prisma: any, app: Record
     : 0;
 
   const targetDbAppId = existingByUserSeason?.id || appId;
+  const recordedAt = app.submissionRecordedAt || staffRec?.submittedDateSortKey;
+  const submissionDate = recordedAt && Number.isFinite(Date.parse(recordedAt))
+    ? new Date(recordedAt)
+    : undefined;
+  const submittedToSchoolAt = isDraftAppStatus(app.status, app.schoolPreliminaryStatus)
+    ? undefined
+    : existingByUserSeason?.submittedToSchoolAt || submissionDate;
   const dbApp = await prisma.individualApplication.upsert({
     where: { id: targetDbAppId },
     update: {
@@ -491,7 +553,7 @@ async function syncStudentApplicationToRelationalTables(prisma: any, app: Record
       className: String(
         app?.applicantProfileSnapshot?.className || app?.student?.class || '22CLC1'
       ),
-      academicYear: 'Năm học 2025–2026',
+      academicYear: app.season || 'Năm học 2025–2026',
       studentCodeSnapshot: studentCode,
       fullNameSnapshot: fullName,
       applicantProfileSnapshot: app.applicantProfileSnapshot || null,
@@ -513,9 +575,7 @@ async function syncStudentApplicationToRelationalTables(prisma: any, app: Record
         app.reviewStage || staffRec?.currentReviewStage,
         staffRec?.workflowStatus
       ),
-      submittedToSchoolAt: !isDraftAppStatus(app.status, app.schoolPreliminaryStatus)
-        ? new Date()
-        : undefined,
+      submittedToSchoolAt,
     },
     create: {
       id: targetDbAppId,
@@ -528,7 +588,7 @@ async function syncStudentApplicationToRelationalTables(prisma: any, app: Record
       className: String(
         app?.applicantProfileSnapshot?.className || app?.student?.class || '22CLC1'
       ),
-      academicYear: 'Năm học 2025–2026',
+      academicYear: app.season || 'Năm học 2025–2026',
       studentCodeSnapshot: studentCode,
       fullNameSnapshot: fullName,
       applicantProfileSnapshot: app.applicantProfileSnapshot || null,
@@ -550,9 +610,7 @@ async function syncStudentApplicationToRelationalTables(prisma: any, app: Record
         app.reviewStage || staffRec?.currentReviewStage,
         staffRec?.workflowStatus
       ),
-      submittedToSchoolAt: !isDraftAppStatus(app.status, app.schoolPreliminaryStatus)
-        ? new Date()
-        : null,
+      submittedToSchoolAt: submittedToSchoolAt || null,
     },
   });
 
@@ -830,9 +888,6 @@ export async function flushPortalStateToNeonDbNow(): Promise<void> {
       }
 
       // 2. Individual Staff Records (including reviewWorkspace) — synced first so hashes are ready in O(1)
-      const currentStaffIds = portalState.individualStaffRecords
-        .map((r) => String(r?.applicationId || ''))
-        .filter((id) => Boolean(id) && (isTestRuntime() || !isLegacyMockOrTestAppId(id)));
       const changedStaffAppIds = new Set<string>();
       for (const rec of portalState.individualStaffRecords) {
         if (!rec?.applicationId) continue;
@@ -848,18 +903,7 @@ export async function flushPortalStateToNeonDbNow(): Promise<void> {
           changedStaffAppIds.add(staffAppId);
         }
       }
-      if (currentStaffIds.length === 0) {
-        await prisma
-          .$executeRawUnsafe(
-            `DELETE FROM "portal_persistent_records" WHERE "collection" = 'staff_record'`
-          )
-          .catch(() => {});
-      }
-
       // 3. Student Applications (JSONB + Relational Tables)
-      const currentAppIds = Object.keys(portalState.studentApplications).filter(
-        (id) => isTestRuntime() || !isLegacyMockOrTestAppId(id)
-      );
       for (const [appId, app] of Object.entries(portalState.studentApplications)) {
         if (!isTestRuntime() && isLegacyMockOrTestAppId(appId)) continue;
         const appChanged = await upsertPersistentRecord(prisma, 'student_application', appId, app);
@@ -872,18 +916,16 @@ export async function flushPortalStateToNeonDbNow(): Promise<void> {
           changedStaffAppIds.has(appId) ||
           lastSyncedPayloadHash.get(relCacheKey) !== relSnapshot
         ) {
-          await syncStudentApplicationToRelationalTables(prisma, app).catch(() => {});
-          lastSyncedPayloadHash.set(relCacheKey, relSnapshot);
+          try {
+            await syncStudentApplicationToRelationalTables(prisma, app);
+            lastSyncedPayloadHash.set(relCacheKey, relSnapshot);
+          } catch (error) {
+            logger.warn('Relational application sync pending retry', {
+              error: error instanceof Error ? error.name : 'Unknown',
+            });
+          }
         }
       }
-      if (currentAppIds.length === 0) {
-        await prisma
-          .$executeRawUnsafe(
-            `DELETE FROM "portal_persistent_records" WHERE "collection" = 'student_application'`
-          )
-          .catch(() => {});
-      }
-
       // 4. Collective Applications
       for (const col of portalState.collectiveApplications) {
         const colId = String(col?.id || col?.applicationId || '');
@@ -940,21 +982,16 @@ export function schedulePortalStateNeonDbSync(): void {
   }
 }
 
-export async function persistEvidenceRecordToNeonDb(
-  record: StoredEvidenceRecord
-): Promise<void> {
-  persistedEvidenceIds.add(record.id);
+export async function persistEvidenceRecordToNeonDb(record: StoredEvidenceRecord): Promise<void> {
   if (!isNeonDbSyncEnabled()) return;
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const prisma = (await dbManager.getClient()) as any;
+    const prisma = await dbManager.getClient();
     await ensurePortalDbSchema(prisma);
     await upsertPersistentRecord(prisma, 'evidence_record', record.id, record);
-  } catch (err) {
-    console.warn(
-      '[NeonDB Sync] Warning during direct evidence persistence:',
-      err instanceof Error ? err.message : String(err)
-    );
+    persistedEvidenceIds.add(record.id);
+  } catch (error) {
+    logger.warn('Portal evidence storage failed', { error: error instanceof Error ? error.name : 'Unknown' });
+    throw ApiError.serviceUnavailable('Chưa lưu được minh chứng. Vui lòng tải lại tệp.', 'EVIDENCE_STORAGE_UNAVAILABLE');
   }
 }
 
@@ -1312,9 +1349,11 @@ export async function ensurePortalStateHydratedFromNeonDb(forceRefresh = false):
                   scopeLevel: cleanDeclId ? 'declaration' : 'criterion',
                   message: s.requestReason,
                   requestedAt: s.requestedAt ? new Date(s.requestedAt).toLocaleDateString('vi-VN') : '',
-                  deadline: s.deadlineAt ? new Date(s.deadlineAt).toLocaleDateString('vi-VN') : '',
+                  ...deadlineFields(s.deadlineAt),
+                  originatingReviewStage: s.stage,
                   allowedActions: normAllowedActions,
                   status: reqStatus,
+                  ...(s.status === 'CANCELLED' && { resolutionStatus: 'CANCELLED' }),
                   staffStatus,
                   responses: s.responses || [],
                 };
@@ -1331,8 +1370,8 @@ export async function ensurePortalStateHydratedFromNeonDb(forceRefresh = false):
               existingApp.schoolPreliminaryStatus = 'pending_intake';
             }
             if (mappedSupplementRequests.length > 0) {
-              existingApp.supplementRequests = mappedSupplementRequests;
-              const hasActive = mappedSupplementRequests.some((s: any) => s.status === 'active');
+              existingApp.supplementRequests = mergePortalSupplementRequests(existingApp.supplementRequests, mappedSupplementRequests);
+              const hasActive = existingApp.supplementRequests.some((request: any) => request.status === 'active');
               if (hasActive) {
                 existingApp.status = 'supplement_required';
                 existingApp.schoolPreliminaryStatus = 'SCHOOL_SUPPLEMENT_REQUESTED';
@@ -1520,14 +1559,12 @@ export async function ensurePortalStateHydratedFromNeonDb(forceRefresh = false):
         isHydrated = true;
         lastHydratedAt = Date.now();
         initialHydrationPromise = null;
-        return loadedCount > 0;
+        return true;
       } catch (err) {
         console.warn(
           '[NeonDB Hydrate] Warning during startup hydration:',
           err instanceof Error ? err.message : String(err)
         );
-        isHydrated = true;
-        lastHydratedAt = Date.now();
         initialHydrationPromise = null;
         return false;
       }

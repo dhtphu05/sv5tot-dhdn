@@ -35,6 +35,9 @@ import type { PaginatedResult } from '../../shared/query/pagination';
 import type { IEmailService } from '../../shared/email/email.types';
 import { logger } from '../../shared/logging/logger';
 import { resolveCriterionName } from '../../shared/email/emailTemplates';
+import { deadlineFields } from '../domainPortal/domainPortal.supplementTarget';
+import { withSchoolSupplementLock } from '../domainPortal/domainPortal.schoolSupplementSync';
+import { recallSchoolSupplement } from './schoolSupplementRecall';
 
 export class SchoolReviewService {
   constructor(
@@ -132,6 +135,14 @@ export class SchoolReviewService {
       requiredAction?: string;
       deadlineAt?: Date;
     }
+  ): Promise<SupplementRequestDto> {
+    return withSchoolSupplementLock(applicationId, () => this.createSchoolSupplement(actor, applicationId, data));
+  }
+
+  private async createSchoolSupplement(
+    actor: AuthenticatedActor,
+    applicationId: string,
+    data: Parameters<SchoolReviewService['requestSupplement']>[2]
   ): Promise<SupplementRequestDto> {
     const detail = await this.schoolReviewRepo.getApplicationWithReviewDetails(applicationId);
     if (!detail) {
@@ -236,7 +247,8 @@ export class SchoolReviewService {
         scopeLevel: cleanTargetDeclId ? 'declaration' : 'criterion',
         message: data.requestReason,
         requestedAt: supplement.requestedAt ? new Date(supplement.requestedAt).toLocaleDateString('vi-VN') : '',
-        deadline: data.deadlineAt ? new Date(data.deadlineAt).toLocaleDateString('vi-VN') : '',
+        ...deadlineFields(supplement.deadlineAt ?? data.deadlineAt),
+        originatingReviewStage: 'SCHOOL',
         allowedActions: normActions,
         status: 'active',
         staffStatus: 'waiting_student',
@@ -370,14 +382,26 @@ export class SchoolReviewService {
     status: SupplementLifecycleStatus,
     note?: string
   ): Promise<SupplementRequestDto | Pick<SupplementRequestDto, 'id' | 'individualApplicationId' | 'stage' | 'status'>> {
-    const detail = await this.schoolReviewRepo.getApplicationWithReviewDetails(applicationId);
-    if (!detail) {
-      throw ApiError.notFound('Không tìm thấy hồ sơ xét chọn.', 'APPLICATION_NOT_FOUND');
-    }
-
-    SchoolReviewPolicy.assertOfficerReviewUnitScope(actor, detail as any);
+    const detail = await this.getApplicationDetail(actor, applicationId);
     SchoolReviewPolicy.assertCanMutatePreliminaryJudgment(detail as any);
+    return withSchoolSupplementLock(detail.applicationCode, async () => {
+      if (status === 'CANCELLED') {
+        const current = await this.getApplicationDetail(actor, applicationId);
+        SchoolReviewPolicy.assertCanMutatePreliminaryJudgment(current as any);
+        return recallSchoolSupplement(this.schoolReviewRepo, actor, current, supplementId, note);
+      }
+      return this.resolveSchoolGrade(actor, detail, applicationId, supplementId, status, note);
+    });
+  }
 
+  private async resolveSchoolGrade(
+    actor: AuthenticatedActor,
+    detail: SchoolApplicationDetailDto,
+    applicationId: string,
+    supplementId: string,
+    status: SupplementLifecycleStatus,
+    note?: string
+  ) {
     const { portalState, savePortalStateToDisk } = await import('../domainPortal/domainPortal.state');
     const portalKey = portalState.studentApplications[detail.applicationCode] ? detail.applicationCode : detail.id;
     const isSameApplication = (record: Record<string, unknown>) =>
@@ -408,6 +432,9 @@ export class SchoolReviewService {
       ) {
         throw notFound();
       }
+      if (studentRequest.resolutionStatus === 'CANCELLED' || workspaceRequest.resolutionStatus === 'CANCELLED') {
+        throw ApiError.conflict('Yêu cầu đã được thu hồi.', 'SUPPLEMENT_NOT_OPEN');
+      }
       if (studentRequest.status === 'completed' && workspaceRequest.status === 'completed') {
         const resolvedStatus = workspaceRequest.resolutionStatus;
         return resolvedStatus === 'RESOLVED_SATISFIED' || resolvedStatus === 'RESOLVED_UNSATISFIED'
@@ -427,6 +454,9 @@ export class SchoolReviewService {
       (!existing || existing.stage !== 'SCHOOL' ||
         (existing.individualApplicationId !== detail.id && existing.individualApplicationId !== detail.applicationCode))) {
       throw notFound();
+    }
+    if (existing?.status === 'CANCELLED') {
+      throw ApiError.conflict('Yêu cầu đã được thu hồi.', 'SUPPLEMENT_NOT_OPEN');
     }
     const alreadyResolved = existing?.status === 'RESOLVED_SATISFIED' || existing?.status === 'RESOLVED_UNSATISFIED';
     const resolved = existing

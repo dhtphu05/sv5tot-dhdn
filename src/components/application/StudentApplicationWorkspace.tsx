@@ -28,7 +28,8 @@ import {
 } from '../submission/submissionTypes';
 import { EmptyState } from '../feedback/EmptyState';
 import { CRITERIA, CriterionDefinition } from '../../tokens';
-import { CheckCircle2 } from 'lucide-react';
+import { submissionErrorMessage } from '../../features/student-portal/studentSubmission';
+import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import { SubmissionSuccessDialog } from '../submission/SubmissionSuccessDialog';
 import {
   applyUpdateDeclarationInlineMutation,
@@ -62,13 +63,13 @@ export interface StudentApplicationWorkspaceProps {
   onReturnToNotifications?: () => void;
   onNavigateToResults?: () => void;
   onApplicationChange?: (nextApp: StudentApplicationData) => void;
-  onApplicationSubmitted?: (submittedApp: StudentApplicationData) => void;
+  onApplicationSubmitted?: (submittedApp: StudentApplicationData) => Promise<StudentApplicationData | void> | void;
   onSupplementBusinessResolved?: (
     updatedApp?: StudentApplicationData,
     explanationNote?: string,
     requestId?: string,
     isFullyCompleted?: boolean
-  ) => void;
+  ) => Promise<StudentApplicationData | void> | void;
   onEvidenceBusinessResolved?: (fileId: string) => void;
   submissionDeadlineText?: string;
   reviewStage?: 'SCHOOL' | 'CITY' | 'COMPLETED';
@@ -162,6 +163,8 @@ export const StudentApplicationWorkspace: React.FC<
   const [isSubmitDialogOpen, setIsSubmitDialogOpen] = useState(false);
   const [isSubmissionSuccessOpen, setIsSubmissionSuccessOpen] = useState(false);
   const [isReviewPaused, setIsReviewPaused] = useState(false);
+  const submittingApplication = useRef(false);
+  const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
 
@@ -393,7 +396,8 @@ export const StudentApplicationWorkspace: React.FC<
     initialSubmissionState,
     submissionState,
     setSubmissionState,
-    setApplication: setApplicationWithMutation,
+    setApplication: isBackendMode() ? setApplication : setApplicationWithMutation,
+    setSubmissionError,
     setActivities,
     setExpandedCriteria,
     setExpandedRowId,
@@ -450,6 +454,7 @@ export const StudentApplicationWorkspace: React.FC<
     recordSupplementEvidenceAdded,
     recordSupplementEvidenceRemoved,
     showToast,
+    setSubmissionError,
   });
 
   const [isScrolledCompact, setIsScrolledCompact] = useState(false);
@@ -532,7 +537,13 @@ export const StudentApplicationWorkspace: React.FC<
     [application]
   );
 
+  const supplementOnly = submissionState === 'supplement_required' || submissionState === 'supplement_sent' ||
+    supplementRequests.some((r) => r.status === 'active');
   const handleOpenPreSubmitReview = () => {
+    if (supplementOnly) {
+      setSubmissionError('Hồ sơ đang trong giai đoạn bổ sung. Vui lòng kiểm tra từng yêu cầu của cán bộ.');
+      return;
+    }
     setIsReviewPaused(false);
     setInspectorMode('pre_submit');
   };
@@ -609,12 +620,11 @@ export const StudentApplicationWorkspace: React.FC<
   }, [application, onApplicationChange]);
 
   const handleConfirmSubmission = async () => {
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    setIsSubmitDialogOpen(false);
-    setInspectorMode('none');
-    setIsReviewPaused(false);
-    setSubmissionState('under_review');
-
+    if (submittingApplication.current) return;
+    if (supplementOnly) {
+      setSubmissionError('Hồ sơ đang trong giai đoạn bổ sung. Vui lòng kiểm tra từng yêu cầu của cán bộ.');
+      return;
+    }
     const cleanStudentId = String(application.student?.studentId || '').trim();
     const resolvedAppId =
       application.applicationId ||
@@ -632,10 +642,24 @@ export const StudentApplicationWorkspace: React.FC<
       schoolPreliminaryStatus: preservedPrelimStatus,
       submittedAt: new Date().toLocaleDateString('vi-VN'),
     };
-    setApplicationWithMutation(submittedApp);
+    submittingApplication.current = true;
+    setSubmissionError(null);
+    try {
+      const confirmed = await onApplicationSubmitted?.(submittedApp);
+      if (isBackendMode() && !confirmed) throw new Error('Chưa nhận được xác nhận từ máy chủ.');
+      if (confirmed) setApplication(confirmed);
+      else setApplicationWithMutation(submittedApp);
+    } catch (error) {
+      setSubmissionError(submissionErrorMessage(error));
+      return;
+    } finally {
+      submittingApplication.current = false;
+    }
+    setIsSubmitDialogOpen(false);
+    setInspectorMode('none');
+    setIsReviewPaused(false);
+    setSubmissionState('under_review');
     setActivities(HERO_ACTIVITIES);
-
-    onApplicationSubmitted?.(submittedApp);
     setIsSubmissionSuccessOpen(true);
 
     showToast(
@@ -645,6 +669,8 @@ export const StudentApplicationWorkspace: React.FC<
   };
 
   const isReadOnly =
+    submissionState === 'supplement_sent' ||
+    isSupplementSubmitting ||
     submissionState === 'result_published' ||
     submissionState === 'all_reviewed';
   const isSupplementMode = submissionState === 'supplement_required';
@@ -698,10 +724,7 @@ export const StudentApplicationWorkspace: React.FC<
           onSwitchEvidence={(nextFile) =>
             setEvidenceDetailState((prev) => ({ ...prev, evidence: nextFile }))
           }
-          readOnly={
-            submissionState === 'result_published' ||
-            submissionState === 'all_reviewed'
-          }
+          readOnly={isReadOnly}
         />
       )}
 
@@ -987,7 +1010,7 @@ export const StudentApplicationWorkspace: React.FC<
         onConfirmSubmission={handleConfirmSubmission}
         isSupplementConfirmOpen={isSupplementConfirmOpen}
         onSetIsSupplementConfirmOpen={setIsSupplementConfirmOpen}
-        onConfirmSendSupplement={handleConfirmSendSupplement}
+        onConfirmSendSupplement={(note) => handleConfirmSendSupplement(activeSupplementRequest?.id, note)}
         supplementChangesMap={supplementChangesMap}
         isSupplementSubmitting={isSupplementSubmitting}
         isReviewPaused={isReviewPaused}
@@ -1007,7 +1030,7 @@ export const StudentApplicationWorkspace: React.FC<
           existingDeclId
         ) => {
           hasLocalMutationRef.current = true;
-          handleSaveDeclarationFromModal(
+          return handleSaveDeclarationFromModal(
             reqId,
             declData,
             evidenceFiles,
@@ -1041,6 +1064,7 @@ export const StudentApplicationWorkspace: React.FC<
           setAddEvidenceModalState((prev) => ({ ...prev, isOpen: false }))
         }
         onSaveEvidenceFromModal={handleSaveEvidenceFromModal}
+        onRemoveEvidenceFromModal={handleDeleteEvidence}
       />
 
       <SubmissionSuccessDialog
@@ -1059,7 +1083,14 @@ export const StudentApplicationWorkspace: React.FC<
         }}
       />
 
-      {toastMessage && (
+      {submissionError && (
+        <div role="alert" className="fixed bottom-6 right-6 left-6 sm:left-auto sm:max-w-md z-[120] bg-[#FFF1F2] border border-rose-300 text-[#9F1239] text-[14px] font-semibold px-4 py-3 rounded-xl shadow-lg flex items-center gap-3">
+          <AlertCircle size={18} className="shrink-0" />
+          <span>{submissionError}</span>
+          <button type="button" onClick={() => setSubmissionError(null)} className="underline">Đóng</button>
+        </div>
+      )}
+      {!submissionError && toastMessage && (
         <div className="fixed bottom-6 right-6 z-50 bg-[#172A3A] text-white text-[13px] font-semibold px-4 py-2.5 rounded-[10px] shadow-lg flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2 duration-150 select-none">
           <CheckCircle2 size={16} className="text-[#34D399]" />
           <span>{toastMessage}</span>

@@ -174,7 +174,7 @@ export const ApplicationHeader: React.FC<ApplicationHeaderProps> = ({
                   Xem yêu cầu bổ sung
                 </Button>
               )}
-              {submissionState !== 'all_reviewed' && (
+              {!isSupplementRequired && !isSupplementSent && submissionState !== 'all_reviewed' && (
                 <Button
                   variant="primary"
                   size={isCompact ? 'sm' : 'md'}

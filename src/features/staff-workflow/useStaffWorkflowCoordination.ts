@@ -971,7 +971,13 @@ export function useStaffWorkflowCoordination({
           : rawCurrentStudentApp;
 
       const result = updater(currentWorkspace, currentStudentApp);
-      const effectiveNextStudentApp = result.nextStudentApp
+      const savedRecord = result.savedSchoolRecord;
+      if (savedRecord && savedRecord.applicationId !== appId) {
+        throw new Error('Hồ sơ đang mở đã thay đổi. Vui lòng tải lại hồ sơ.');
+      }
+      const effectiveNextStudentApp = savedRecord && result.nextStudentApp
+        ? { ...result.nextStudentApp, criteria: buildCriteriaFromDefinitions(result.nextStudentApp.criteria) }
+        : result.nextStudentApp
         ? {
             ...result.nextStudentApp,
             otherAchievements:
@@ -1001,6 +1007,18 @@ export function useStaffWorkflowCoordination({
           return next;
         });
         setSharedApplication?.(effectiveNextStudentApp);
+      }
+
+      // School recall already persisted the exact request. Never overwrite it with a stale workspace.
+      if (savedRecord) {
+        setStaffApplications((prev) => {
+          const next = prev.map((app) => app.applicationId === appId
+            ? { ...savedRecord, criteriaReview: normalizeCriteriaReviewArray(savedRecord.criteriaReview) }
+            : app);
+          savePersistedStaffApplications(next);
+          return next;
+        });
+        return;
       }
 
       const completedCount = Object.values(

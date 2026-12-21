@@ -25,6 +25,7 @@ import {
 } from '../../demo/fixtures/studentApplication';
 import { FileTypeIcon } from '../evidence/FileTypeIcon';
 import { Button } from '../buttons/Button';
+import { useSupplementUploads } from './useSupplementUploads';
 import { saveEvidenceFile } from '../../staff/demoEvidenceStorage';
 
 export interface AddEvidenceModalProps {
@@ -34,11 +35,13 @@ export interface AddEvidenceModalProps {
   criterionName?: string;
   requirementTitle?: string;
   existingFiles?: ApplicationEvidence[];
+  applicationId?: string;
+  requirementId?: string;
   isSupplementMode?: boolean;
-  allowReplaceExisting?: boolean;
+  draftEvidenceIds?: string[];
   simulateSaveError?: boolean;
   onAddEvidence: (newFiles: ApplicationEvidence[]) => void;
-  onRemoveEvidence?: (fileId: string) => void;
+  onRemoveEvidence?: (fileId: string) => Promise<void> | void;
 }
 
 export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
@@ -48,18 +51,22 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
   criterionName,
   requirementTitle,
   existingFiles = [],
+  applicationId,
+  requirementId,
   isSupplementMode = false,
-  allowReplaceExisting = false,
+  draftEvidenceIds = [],
   simulateSaveError = false,
   onAddEvidence,
   onRemoveEvidence,
 }) => {
-  const [activeTab, setActiveTab] = useState<'upload' | 'library'>('upload');
+  const { pending, isSaving, save } = useSupplementUploads(isOpen, applicationId, requirementId);
+  const [tab, setActiveTab] = useState<'upload' | 'library'>('upload');
+  const activeTab = isSupplementMode ? 'upload' : tab;
   const { libraryItems } = usePersonalEvidenceLibrary();
 
   // Mode 1: Upload state
   const [uploadedFiles, setUploadedFiles] = useState<
-    { id: string; name: string; size: string; fileType: string; url?: string; rawFile?: File }[]
+    { id: string; name: string; size: string; fileType: string; url?: string }[]
   >([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -72,6 +79,7 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
   // Feedback states (Sections 21, 22, 63)
   const [duplicateNotice, setDuplicateNotice] = useState<string | null>(null);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+  const [removeError, setRemoveError] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // Reset state when modal opens
@@ -84,6 +92,7 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
       setActiveTab('upload');
       setDuplicateNotice(null);
       setShowDiscardConfirm(false);
+      setRemoveError(false);
       setSaveError(null);
     }
   }, [isOpen]);
@@ -91,6 +100,7 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
   const isDirty = uploadedFiles.length > 0 || selectedLibraryIds.length > 0;
 
   const handleAttemptClose = () => {
+    if (isSaving) return;
     if (isDirty) {
       setShowDiscardConfirm(true);
     } else {
@@ -101,7 +111,7 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
   // Handle escape key
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
+      if (e.key === 'Escape' && isOpen && !isSaving) {
         if (isDirty) {
           setShowDiscardConfirm(true);
         } else {
@@ -111,7 +121,7 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isDirty, onClose]);
+  }, [isOpen, isDirty, onClose, isSaving]);
 
   if (!isOpen) return null;
 
@@ -120,7 +130,7 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
     const lower = fileName.toLowerCase();
     const inExisting = existingFiles.some((ef) => ef.name.toLowerCase() === lower);
     const inUploaded = uploadedFiles.some((uf) => uf.name.toLowerCase() === lower);
-    return inExisting || inUploaded;
+    return (!isSupplementMode && inExisting) || inUploaded;
   };
 
   // Process files from input or drop (max 100MB per file)
@@ -157,8 +167,9 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
           ? URL.createObjectURL(f)
           : undefined;
 
-      saveEvidenceFile(evId, f, name, ext, {
-        size: sizeStr,
+      if (isSupplementMode) pending.current.set(evId, f);
+      else saveEvidenceFile(evId, f, name, ext, {
+        size: sizeStr, applicationId, reqId: requirementId,
       }).catch(() => {});
 
       return {
@@ -167,7 +178,6 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
         size: sizeStr,
         fileType: ext,
         url: objectUrl,
-        rawFile: f,
       };
     });
 
@@ -193,7 +203,7 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
     if (!item) return;
 
     const alreadyAttached = existingFiles.some(
-      (ef) => ef.name.toLowerCase() === item.name.toLowerCase()
+      (ef) => ef.id === item.id || (!isSupplementMode && ef.name.toLowerCase() === item.name.toLowerCase())
     );
     if (alreadyAttached) {
       setDuplicateNotice('Minh chứng này đã có trong kê khai.');
@@ -221,11 +231,6 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
     if (activeTab === 'upload') {
       uploadedFiles.forEach((f) => {
         const evId = f.id || `ev-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-        if (f.rawFile) {
-          saveEvidenceFile(evId, f.rawFile, f.name, f.fileType, {
-            size: f.size,
-          }).catch(() => {});
-        }
         finalFiles.push({
           id: evId,
           name: f.name,
@@ -236,10 +241,6 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
           isNewlyAddedSupplement: isSupplementMode,
           url: f.url,
         });
-      });
-      syncEvidenceFilesToPersonalLibrary(finalFiles, {
-        criterionName,
-        title: declarationTitle || requirementTitle,
       });
     } else {
       selectedLibraryIds.forEach((libId) => {
@@ -259,10 +260,18 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
       });
     }
 
-    if (finalFiles.length > 0) {
-      onAddEvidence(finalFiles);
+    if (!finalFiles.length || isSaving) return;
+    setRemoveError(false);
+    setSaveError(null);
+    void save(finalFiles, async () => {
+      await onAddEvidence(finalFiles);
+      if (activeTab === 'upload') {
+        syncEvidenceFilesToPersonalLibrary(finalFiles, {
+          criterionName, title: declarationTitle || requirementTitle,
+        });
+      }
       onClose();
-    }
+    }, setSaveError);
   };
 
   return (
@@ -277,6 +286,7 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
       {/* Modal Dialog: Apple-inspired, 680px wide, 20px radius */}
       <div
         className="relative z-10 w-full max-w-[680px] max-h-[85vh] bg-white rounded-[20px] shadow-[0_20px_50px_rgba(0,0,0,0.14)] overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-150"
+        inert={isSaving}
         role="dialog"
         aria-modal="true"
       >
@@ -317,6 +327,9 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
 
         {/* Segmented Mode Tabs */}
         <div className="px-6 pt-3 pb-2 bg-[#F8FBFD] border-b border-[#E3EBF1] shrink-0">
+          {isSupplementMode ? (
+            <p className="text-[12.5px] text-[#607483]">Khi bổ sung, hãy chọn tệp từ thiết bị.</p>
+          ) : (
           <div className="inline-flex p-1 bg-[#EAF2F7] rounded-[10px] gap-1 w-full sm:w-auto">
             <button
               type="button"
@@ -357,16 +370,22 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
               )}
             </button>
           </div>
+          )}
         </div>
 
         {/* Modal Scrollable Body */}
         <div className="p-6 overflow-y-auto flex-1 min-w-0 flex flex-col gap-4">
           {/* Save Error Banner (Section 63) */}
+          {removeError && (
+            <p role="alert" className="text-sm text-[#991B1B]">
+              Chưa gỡ được tệp khỏi bản nháp. Vui lòng kiểm tra kết nối rồi thử gỡ lại.
+            </p>
+          )}
           {saveError && (
             <div className="p-3 bg-[#FEF2F2] border border-[#FCA5A5] rounded-[10px] flex items-center justify-between gap-3 text-[12.5px] text-[#991B1B]">
               <div className="flex items-center gap-2">
                 <AlertCircle size={15} className="shrink-0 text-[#DC2626]" />
-                <span className="font-semibold">{saveError}</span>
+                <span role="alert" className="font-semibold">{saveError}</span>
               </div>
               <button
                 type="button"
@@ -429,8 +448,8 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
               </span>
               <div className="divide-y divide-[#E3EBF1] border border-[#DCE7EE] rounded-[10px] bg-[#F8FBFD] overflow-hidden">
                 {existingFiles.map((ef) => {
-                  const canRemove =
-                    !isSupplementMode || ef.isNewlyAddedSupplement || allowReplaceExisting;
+                  const isDraft = isSupplementMode && draftEvidenceIds.includes(ef.id);
+                  const canRemove = !isSupplementMode || isDraft;
                   return (
                     <div
                       key={ef.id}
@@ -441,9 +460,9 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
                         <span className="font-semibold text-[#172A3A] truncate" title={ef.name}>
                           {ef.name}
                         </span>
-                        {ef.isNewlyAddedSupplement ? (
+                        {(isSupplementMode ? isDraft : ef.isNewlyAddedSupplement) ? (
                           <span className="text-[10px] font-bold text-[#0284C7] bg-[#E0F2FE] border border-[#BAE6FD] px-1.5 py-0.1 rounded shrink-0">
-                            Mới bổ sung
+                            {isDraft ? 'Bản nháp chưa gửi' : 'Mới bổ sung'}
                           </span>
                         ) : (
                           <span className="text-[10px] font-medium text-[#607483] bg-white border border-[#E3EBF1] px-1.5 py-0.1 rounded shrink-0">
@@ -454,9 +473,14 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
                       {canRemove && onRemoveEvidence && (
                         <button
                           type="button"
-                          onClick={() => onRemoveEvidence(ef.id)}
+                          disabled={isSaving}
+                          onClick={() => {
+                            setRemoveError(false);
+                            setSaveError(null);
+                            void save([], () => onRemoveEvidence(ef.id), () => setRemoveError(true));
+                          }}
                           className="p-1 text-[#728391] hover:text-[#DC2626] rounded hover:bg-[#FEE2E2]/60 transition-colors cursor-pointer shrink-0"
-                          title="Gỡ minh chứng"
+                          title={isDraft ? `Gỡ khỏi bản nháp: ${ef.name}` : 'Gỡ minh chứng'}
                         >
                           <Trash2 size={13} />
                         </button>
@@ -703,11 +727,11 @@ export const AddEvidenceModal: React.FC<AddEvidenceModalProps> = ({
             <Button
               size="sm"
               variant="primary"
-              disabled={totalSelectedCount === 0}
+              disabled={isSaving || totalSelectedCount === 0}
               onClick={handleSubmit}
               className="bg-[#18A6E0] hover:bg-[#1390C5] text-white"
             >
-              {totalSelectedCount > 0
+              {isSaving ? 'Đang lưu…' : totalSelectedCount > 0
                 ? `Thêm ${totalSelectedCount} minh chứng`
                 : 'Thêm minh chứng'}
             </Button>

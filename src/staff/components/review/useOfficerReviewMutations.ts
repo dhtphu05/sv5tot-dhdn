@@ -1,6 +1,7 @@
 import { isMatchingDeclarationId, isMatchingRequirementId } from '../../../components/supplement/supplementHelpers';
 import { parseFlexibleDateTime } from '../../../utils/dateUtils';
 import { apiRequest } from '../../../shared/api/httpClient';
+import { isBackendMode } from '../../../shared/config/executionMode';
 /**
  * 5TOT ĐHĐN — Officer Review Mutations Hook
  * Extracted mutation handlers for OfficerReviewWorkspace:
@@ -156,6 +157,57 @@ export function useOfficerReviewMutations({
       applicationRecord,
       studentApp.applicationId,
       isSchoolStage,
+    ]
+  );
+
+  const handleRevokeSupplement = useCallback(
+    async (scope: SelectedReviewScope, requestId: string) => {
+      if (!effectiveCanMutate) throw new Error('Bạn không có quyền thu hồi yêu cầu này.');
+      if (!isSchoolStage || !isBackendMode()) {
+        handleUpdateScopeStatus(scope, 'not_reviewed');
+      } else {
+        const appId = applicationRecord?.applicationId || studentApp.applicationId;
+        if (!appId || !requestId) throw new Error('Thiếu mã hồ sơ hoặc mã yêu cầu bổ sung.');
+        const result = await apiRequest<{
+          data: { supplement: { id: string; status: string; cancelledIds?: string[] } };
+        }>(
+          `/api/v2/school-reviews/${encodeURIComponent(appId)}/supplements/${encodeURIComponent(requestId)}/resolve`,
+          { method: 'PUT', body: { status: 'CANCELLED' } }
+        );
+        const supplement = result?.data?.supplement;
+        const cancelledIds = supplement?.cancelledIds ?? [supplement?.id];
+        if (supplement?.status !== 'CANCELLED' || !cancelledIds.includes(requestId)) {
+          throw new Error('Máy chủ chưa xác nhận thu hồi yêu cầu này.');
+        }
+
+        const { data } = await apiRequest<{
+          data: {
+            record: StaffApplicationRecord;
+            workspaceState: ApplicationReviewWorkspaceState;
+            studentApplication: StudentApplicationData;
+          };
+        }>(`/api/v2/portal/individual/applications/${encodeURIComponent(appId)}/review-workspace`);
+        if (
+          data?.record?.applicationId !== appId ||
+          data.workspaceState?.applicationId !== appId ||
+          data.studentApplication?.applicationId !== appId ||
+          cancelledIds.some(id =>
+            data.workspaceState.supplementRequests?.find(r => r.id === id)?.staffStatus !== 'closed'
+          )
+        ) {
+          throw new Error('Dữ liệu sau khi thu hồi chưa đồng bộ. Vui lòng tải lại hồ sơ.');
+        }
+        onMutateWorkspaceState(() => ({
+          nextWorkspace: data.workspaceState,
+          nextStudentApp: data.studentApplication,
+          savedSchoolRecord: data.record,
+        }));
+      }
+      showToast('Đã thu hồi yêu cầu bổ sung cho mục này.');
+    },
+    [
+      effectiveCanMutate, isSchoolStage, handleUpdateScopeStatus, applicationRecord,
+      studentApp.applicationId, onMutateWorkspaceState, showToast,
     ]
   );
 
@@ -458,6 +510,7 @@ export function useOfficerReviewMutations({
   return {
     handleStartReview,
     handleUpdateScopeStatus,
+    handleRevokeSupplement,
     handleUpdateEvidenceStatus,
     handleSaveEvidenceNote,
     handleSaveInternalNote,

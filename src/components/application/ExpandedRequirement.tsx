@@ -1,4 +1,4 @@
-import { isMatchingDeclarationId, isMatchingRequirementId, isSupplementActionAllowed } from '../supplement/supplementHelpers';
+import { findSupplementRequest, isSupplementActionAllowed, matchesSupplementScope, isSupplementDeadlinePassed } from '../supplement/supplementHelpers';
 import React from 'react';
 import {
   BookOpen,
@@ -42,8 +42,8 @@ export interface ExpandedRequirementProps {
   onOpenAddEvidenceModal?: (reqId: string, declId: string, declTitle: string) => void;
   readOnly?: boolean;
   isSupplementMode?: boolean;
-  supplementRequest?: SupplementRequest | null;
-  supplementChanges?: SupplementChangeRecord | null;
+  supplementRequests?: SupplementRequest[];
+  supplementChangesMap?: Record<string, SupplementChangeRecord>;
   isSupplementWindowClosed?: boolean;
   isSupplementSubmitting?: boolean;
   onSendSupplement?: (requestId: string, explanationNote?: string) => void;
@@ -71,8 +71,8 @@ export const ExpandedRequirement: React.FC<ExpandedRequirementProps> = ({
   onOpenAddEvidenceModal,
   readOnly = false,
   isSupplementMode = false,
-  supplementRequest = null,
-  supplementChanges = null,
+  supplementRequests = [],
+  supplementChangesMap = {},
   isSupplementWindowClosed = false,
   isSupplementSubmitting = false,
   onSendSupplement,
@@ -95,22 +95,39 @@ export const ExpandedRequirement: React.FC<ExpandedRequirementProps> = ({
   };
   const addActionText = cleanAddLabel(requirement.addActionLabel);
 
-  // Check if this requirement is targeted by the active supplement request (Prompt 10 Section 5, 8, 12)
-  const isTargetRequirement = Boolean(
-    isSupplementMode &&
-      supplementRequest &&
-      (isMatchingRequirementId(supplementRequest.requirementId, requirement.id) ||
-        supplementRequest.scopeLevel === 'criterion' ||
-        (supplementRequest.declarationId &&
-          requirement.declarations.some((d) =>
-            isMatchingDeclarationId(supplementRequest.declarationId, d.id)
-          )))
+  const selectRequest = (declId?: string) => {
+    if (!isSupplementMode) return undefined;
+    const active = findSupplementRequest(supplementRequests, requirement.criterionId, requirement.id, declId);
+    if (active) return active;
+    const matches = supplementRequests.filter(r =>
+      matchesSupplementScope(r, requirement.criterionId, requirement.id, declId)
+    );
+    return matches.find(r => r.status === 'active') || matches[0];
+  };
+  const closed = (request: SupplementRequest) => isSupplementWindowClosed || isSupplementDeadlinePassed(request);
+  const allowed = (request: SupplementRequest | undefined, action: 'editDeclaration' | 'addDeclaration' | 'addEvidence') =>
+    isSupplementMode
+      ? request?.status === 'active' && !closed(request) && !isSupplementSubmitting &&
+        isSupplementActionAllowed(request.allowedActions, action)
+      : !readOnly;
+  const supplementRequest = selectRequest(isMultiple ? undefined : primaryDecl?.id);
+  const canAddDeclaration = allowed(supplementRequest, 'addDeclaration');
+  const reviewCard = (request?: SupplementRequest) => request?.status === 'active' && (
+    <SupplementReviewCard
+      key={request.id}
+      request={request}
+      changes={supplementChangesMap[request.id] || {
+        requestId: request.id,
+        criterionId: request.criterionId,
+        requirementId: requirement.id,
+        declarationId: request.declarationId || '',
+        addedEvidenceFiles: [],
+      }}
+      isWindowClosed={closed(request)}
+      isSubmitting={isSupplementSubmitting}
+      onSubmit={explanation => onSendSupplement?.(request.id, explanation)}
+    />
   );
-
-  // Allow adding declarations whenever not readOnly
-  const canAddDeclaration = isSupplementMode
-    ? !isSupplementWindowClosed
-    : !readOnly;
 
   // =========================================================================
   // CASE 1: MULTIPLE DECLARATIONS REQUIREMENT
@@ -145,10 +162,10 @@ export const ExpandedRequirement: React.FC<ExpandedRequirementProps> = ({
         )}
 
         {/* Requirement-level Supplement Request Card if no specific declarationId is targeted */}
-        {isTargetRequirement && supplementRequest && !supplementRequest.declarationId && (
+        {supplementRequest && (
           <SupplementRequestCard
             request={supplementRequest}
-            isWindowClosed={isSupplementWindowClosed}
+            isWindowClosed={closed(supplementRequest)}
           />
         )}
 
@@ -211,23 +228,12 @@ export const ExpandedRequirement: React.FC<ExpandedRequirementProps> = ({
               const durationStr = decl.metadata?.duration;
               const organizerStr = decl.metadata?.organizer;
 
-              // Check if THIS SPECIFIC declaration is targeted by the supplement request (Section 12, 16, 17)
-              const isTargetDecl = Boolean(
-                isTargetRequirement &&
-                  (!supplementRequest?.declarationId ||
-                    isMatchingDeclarationId(supplementRequest.declarationId, decl.id))
-              );
-
-              const isSupplementActive =
-                isTargetDecl && supplementRequest?.status === 'active';
-
-              const canEditThisDecl = isSupplementMode
-                ? !isSupplementWindowClosed
-                : !readOnly;
-
-              const canManageThisEvidence = isSupplementMode
-                ? !isSupplementWindowClosed
-                : !readOnly;
+              const supplementRequest = selectRequest(decl.id);
+              const supplementChanges = supplementRequest && supplementChangesMap[supplementRequest.id];
+              const isTargetDecl = Boolean(supplementRequest);
+              const isSupplementActive = supplementRequest?.status === 'active';
+              const canEditThisDecl = allowed(supplementRequest, 'editDeclaration');
+              const canManageThisEvidence = allowed(supplementRequest, 'addEvidence');
 
               return (
                 <div
@@ -244,10 +250,10 @@ export const ExpandedRequirement: React.FC<ExpandedRequirementProps> = ({
                   }`}
                 >
                   {/* Dedicated Supplement Request Block inside targeted declaration (Section 10) */}
-                  {isTargetDecl && supplementRequest && (
+                  {supplementRequest?.declarationId && (
                     <SupplementRequestCard
                       request={supplementRequest}
-                      isWindowClosed={isSupplementWindowClosed}
+                      isWindowClosed={closed(supplementRequest)}
                     />
                   )}
 
@@ -301,10 +307,8 @@ export const ExpandedRequirement: React.FC<ExpandedRequirementProps> = ({
                         {/* Evidence file preview chips with FileTypeIcon & Existing/New Labels */}
                         {decl.evidenceFiles?.map((f) => {
                           const isFlagged = f.status === 'needs_verification';
-                          const isNewFile = Boolean(
-                            f.isNewlyAddedSupplement ||
-                              supplementChanges?.addedEvidenceFiles.some((af) => af.name === f.name)
-                          );
+                          const pending = isSupplementActive && supplementChanges?.addedEvidenceFiles.some(af => af.id === f.id);
+                          const isNewFile = f.isNewlyAddedSupplement || pending;
 
                           return (
                             <button
@@ -324,7 +328,7 @@ export const ExpandedRequirement: React.FC<ExpandedRequirementProps> = ({
                               <span className="truncate max-w-[180px]">{f.name}</span>
                               {isNewFile ? (
                                 <span className="text-[10px] font-bold text-[#0284C7] bg-white px-1.5 py-0.1 rounded border border-[#BAE6FD] shrink-0">
-                                  Mới bổ sung
+                                  {pending ? 'Chưa gửi' : 'Mới bổ sung'}
                                 </span>
                               ) : isTargetDecl && isSupplementMode ? (
                                 <span className="text-[10px] text-[#607483] font-normal shrink-0">
@@ -395,66 +399,19 @@ export const ExpandedRequirement: React.FC<ExpandedRequirementProps> = ({
                           className="text-[11px] text-[#728391] font-normal px-1.5 select-none"
                           title="Hồ sơ đã được gửi. Phần này hiện chỉ có thể xem."
                         >
-                          Đã gửi · Chỉ xem
+                          Chỉ xem
                         </span>
                       )}
                     </div>
                   </div>
 
-                  {/* Scoped Review Block for this target declaration (Section 23, 24, 25) */}
-                  {isSupplementActive && supplementRequest && (
-                    <SupplementReviewCard
-                      request={supplementRequest}
-                      changes={
-                        supplementChanges || {
-                          requestId: supplementRequest.id,
-                          criterionId: supplementRequest.criterionId,
-                          requirementId: requirement.id,
-                          declarationId: decl.id,
-                          addedEvidenceFiles: [],
-                        }
-                      }
-                      isWindowClosed={isSupplementWindowClosed}
-                      isSubmitting={isSupplementSubmitting}
-                      onSubmit={(explanation) =>
-                        onSendSupplement?.(supplementRequest.id, explanation)
-                      }
-                    />
-                  )}
+                  {supplementRequest?.declarationId && reviewCard(supplementRequest)}
                 </div>
               );
             })
           )}
         </div>
-
-        {/* If requirement has 0 declarations or request targets requirement without declarationId, show SupplementReviewCard */}
-        {isTargetRequirement &&
-          supplementRequest &&
-          supplementRequest.status === 'active' &&
-          (declarationCount === 0 || !supplementRequest.declarationId) &&
-          !requirement.declarations.some(
-            (d) =>
-              !supplementRequest.declarationId ||
-              supplementRequest.declarationId === d.id
-          ) && (
-            <SupplementReviewCard
-              request={supplementRequest}
-              changes={
-                supplementChanges || {
-                  requestId: supplementRequest.id,
-                  criterionId: supplementRequest.criterionId,
-                  requirementId: requirement.id,
-                  declarationId: supplementRequest.declarationId || '',
-                  addedEvidenceFiles: [],
-                }
-              }
-              isWindowClosed={isSupplementWindowClosed}
-              isSubmitting={isSupplementSubmitting}
-              onSubmit={(explanation) =>
-                onSendSupplement?.(supplementRequest.id, explanation)
-              }
-            />
-          )}
+        {reviewCard(supplementRequest)}
 
         {reviewerActionSlot && (
           <div className="pt-2">
@@ -468,16 +425,9 @@ export const ExpandedRequirement: React.FC<ExpandedRequirementProps> = ({
   // =========================================================================
   // CASE 2: SINGLE DECLARATION REQUIREMENT (e.g. GPA, Điểm rèn luyện)
   // =========================================================================
-  const isSingleSupplementActive =
-    isTargetRequirement && supplementRequest?.status === 'active';
-
-  const canEditSingleDecl = isSupplementMode
-    ? !isSupplementWindowClosed
-    : !readOnly;
-
-  const canManageSingleEvidence = isSupplementMode
-    ? !isSupplementWindowClosed
-    : !readOnly;
+  const isSingleSupplementActive = supplementRequest?.status === 'active';
+  const canEditSingleDecl = allowed(supplementRequest, 'editDeclaration');
+  const canManageSingleEvidence = allowed(supplementRequest, 'addEvidence');
 
   return (
     <div className="flex flex-col gap-3.5 w-full min-w-0">
@@ -504,11 +454,11 @@ export const ExpandedRequirement: React.FC<ExpandedRequirementProps> = ({
       )}
 
       {/* Scoped Supplement Request Block for SINGLE requirement (Section 10, 55) */}
-      {isTargetRequirement && supplementRequest && (
+      {supplementRequest && (
         <div className="px-6">
           <SupplementRequestCard
             request={supplementRequest}
-            isWindowClosed={isSupplementWindowClosed}
+            isWindowClosed={closed(supplementRequest)}
           />
         </div>
       )}
@@ -588,10 +538,7 @@ export const ExpandedRequirement: React.FC<ExpandedRequirementProps> = ({
                 <span className="text-[12.5px] text-[#607483]">
                   Chưa có nội dung kê khai cho mục này.
                 </span>
-                {(!readOnly ||
-                  canAddDeclaration ||
-                  canEditSingleDecl ||
-                  canManageSingleEvidence) &&
+                {canAddDeclaration &&
                   onOpenAddDeclaration && (
                   <div>
                     <button
@@ -639,7 +586,7 @@ export const ExpandedRequirement: React.FC<ExpandedRequirementProps> = ({
                 : undefined
             }
             onDetachEvidence={
-              canManageSingleEvidence && primaryDecl && onDeleteEvidence
+              !isSupplementMode && canManageSingleEvidence && primaryDecl && onDeleteEvidence
                 ? (fileId) => onDeleteEvidence(requirement.id, primaryDecl.id, fileId)
                 : undefined
             }
@@ -661,28 +608,7 @@ export const ExpandedRequirement: React.FC<ExpandedRequirementProps> = ({
         </div>
       </div>
 
-      {/* Scoped Review Block for this SINGLE requirement (Section 23, 24, 25) */}
-      {isSingleSupplementActive && supplementRequest && (
-        <div className="px-6">
-          <SupplementReviewCard
-            request={supplementRequest}
-            changes={
-              supplementChanges || {
-                requestId: supplementRequest.id,
-                criterionId: supplementRequest.criterionId,
-                requirementId: requirement.id,
-                declarationId: primaryDecl?.id || '',
-                addedEvidenceFiles: [],
-              }
-            }
-            isWindowClosed={isSupplementWindowClosed}
-            isSubmitting={isSupplementSubmitting}
-            onSubmit={(explanation) =>
-              onSendSupplement?.(supplementRequest.id, explanation)
-            }
-          />
-        </div>
-      )}
+      {isSingleSupplementActive && <div className="px-6">{reviewCard(supplementRequest)}</div>}
 
       {reviewerActionSlot && (
         <div className="px-6 mt-1">

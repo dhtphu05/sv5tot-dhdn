@@ -146,6 +146,7 @@ export async function saveEvidenceFile(
     applicationId?: string;
     ownerTrack?: 'INDIVIDUAL' | 'COLLECTIVE';
     onStateChange?: (state: EvidenceUploadState) => void;
+    requireConfirmation?: boolean;
   }
 ): Promise<void> {
   const sizeBytes = fileOrBlob.size;
@@ -158,6 +159,9 @@ export async function saveEvidenceFile(
   const resolvedMime = resolveCanonicalMimeType(fileName, fileType);
   if (isBackendMode()) {
     validateClientEvidenceFile(fileName, resolvedMime, sizeBytes);
+    if (meta?.requireConfirmation && (!meta.applicationId || !meta.reqId)) {
+      throw new Error('Thiếu mã hồ sơ hoặc mục cần bổ sung. Vui lòng tải lại hồ sơ.');
+    }
   }
 
   const sizeText =
@@ -214,6 +218,11 @@ export async function saveEvidenceFile(
         binary: fileOrBlob,
         onStateChange: meta?.onStateChange,
       });
+      if (meta?.requireConfirmation && (
+        !r2Result.id || !r2Result.objectKey || !r2Result.isFinalized || r2Result.scanStatus !== 'CLEAN'
+      )) {
+        throw new Error('Máy chủ chưa xác nhận tệp minh chứng. Vui lòng thử lại.');
+      }
       record.remoteEvidenceId = r2Result.id;
       remoteEvidenceId = r2Result.id;
       r2ObjectKey = r2Result.objectKey;
@@ -222,15 +231,15 @@ export async function saveEvidenceFile(
       remoteEvidenceIdMap.set(id, r2Result.id);
       await persistRecordLocally(record);
     } catch (err) {
-      if (meta?.onStateChange) {
+      if (meta?.onStateChange || meta?.requireConfirmation) {
         throw err;
       }
       console.warn('R2 presigned upload fallback to portal evidence store:', err);
     }
 
     // 2. Index in portal evidence metadata store (send only r2ObjectKey without base64Content when R2 is active)
-    if (uploadedToCloudR2 && r2ObjectKey) {
-      void apiRequest('/api/v2/portal/evidence/upload', {
+    if ((uploadedToCloudR2 || meta?.requireConfirmation) && r2ObjectKey) {
+      const index = apiRequest<{success: boolean; data: { id: string; applicationId: string; requirementOrCriterionId: string; remoteEvidenceId: string }}>('/api/v2/portal/evidence/upload', {
         method: 'POST',
         body: {
           id,
@@ -244,7 +253,16 @@ export async function saveEvidenceFile(
           r2Bucket,
           remoteEvidenceId,
         },
-      }).catch(() => {});
+      });
+      if (meta?.requireConfirmation) {
+        const { success, data } = await index;
+        if (!success || data?.id !== id || data.applicationId !== targetAppId ||
+            data.requirementOrCriterionId !== targetReqId || data.remoteEvidenceId !== remoteEvidenceId) {
+          throw new Error('Máy chủ chưa xác nhận minh chứng cho đúng mục. Vui lòng thử lại.');
+        }
+      } else {
+        void index.catch(() => {});
+      }
     } else if (sizeBytes <= 25 * 1024 * 1024) {
       void fileOrBlob
         .arrayBuffer()

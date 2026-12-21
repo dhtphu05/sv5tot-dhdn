@@ -43,6 +43,8 @@ import { isBackendMode } from '../../shared/config/executionMode';
 import { apiRequest } from '../../shared/api/httpClient';
 import { resolveInstitutionFromUniversity } from '../../demo/fixtures/studentApplication';
 
+import { submitApplication, submitSupplement } from './studentSubmission';
+
 const HERO_STAFF_APP_ID = 'APP-2026-DN-102220123';
 
 export interface UseStudentPortalWorkflowOptions {
@@ -288,6 +290,13 @@ export function useStudentPortalWorkflow({
   const handleApplicationChange = useCallback(
     (nextApp: StudentApplicationData) => {
       setSharedApplication(nextApp);
+      // Each supplement edit is already persisted via the scoped declaration endpoint.
+      // A delayed whole-form draft could otherwise replace newer edits after submission.
+      if (isBackendMode() && (appSubmissionState === 'supplement_required' ||
+          nextApp.supplementRequests?.some((r) => r.status === 'active'))) {
+        if (putStudentViewTimerRef.current) clearTimeout(putStudentViewTimerRef.current);
+        return;
+      }
       if (prototypeScenarioId === 'new_student') {
         setPrototypeScenarioId('draft');
         setHomeScenario('state_b_draft_clean');
@@ -343,6 +352,7 @@ export function useStudentPortalWorkflow({
     [
       setSharedApplication,
       setOfficerStudentAppMap,
+      appSubmissionState,
       prototypeScenarioId,
       setPrototypeScenarioId,
       setHomeScenario,
@@ -350,7 +360,7 @@ export function useStudentPortalWorkflow({
   );
 
   const handleApplicationSubmitted = useCallback(
-    (submittedApp: StudentApplicationData) => {
+    async (submittedApp: StudentApplicationData) => {
       const cleanStudentId = String(submittedApp.student?.studentId || '').trim();
       const targetAppId =
         submittedApp.applicationId ||
@@ -359,20 +369,15 @@ export function useStudentPortalWorkflow({
         ...submittedApp,
         applicationId: targetAppId,
       };
-      setSharedApplication(normalizedSubmittedApp);
+      if (putStudentViewTimerRef.current) clearTimeout(putStudentViewTimerRef.current);
+      const confirmed = isBackendMode()
+        ? await submitApplication(normalizedSubmittedApp)
+        : normalizedSubmittedApp;
+      setSharedApplication(confirmed);
       setPrototypeScenarioId('under_review');
       setHomeScenario('state_g_under_review');
       setAppSubmissionState('under_review');
-
-      if (isBackendMode()) {
-        apiRequest(
-          `/api/v2/portal/individual/applications/${encodeURIComponent(targetAppId)}/submit`,
-          {
-            method: 'POST',
-            body: { application: normalizedSubmittedApp },
-          }
-        ).catch(() => {});
-      }
+      if (isBackendMode()) return confirmed;
 
       setStaffApplications((prev) => {
         const criteriaReview = submittedApp.criteria.map((crit) => {
@@ -599,7 +604,7 @@ export function useStudentPortalWorkflow({
   );
 
   const handleSupplementBusinessResolved = useCallback(
-    (
+    async (
       updatedApp?: StudentApplicationData,
       explanationNote?: string,
       requestId?: string,
@@ -610,10 +615,15 @@ export function useStudentPortalWorkflow({
         explanationNote?.trim() || 'Sinh viên đã bổ sung minh chứng hoàn tất.';
       const targetAppId =
         effectiveApp?.applicationId || HERO_STAFF_APP_ID;
-      if (effectiveApp) {
-        setSharedApplication(effectiveApp);
-      }
-      if (isFullyCompleted) {
+      if (putStudentViewTimerRef.current) clearTimeout(putStudentViewTimerRef.current);
+      const confirmed = isBackendMode()
+        ? await submitSupplement(effectiveApp, requestId, explanationNote?.trim() || '')
+        : effectiveApp;
+      if (confirmed) setSharedApplication(confirmed);
+      const complete = isBackendMode()
+        ? !confirmed.supplementRequests?.some((r) => r.status === 'active')
+        : isFullyCompleted;
+      if (complete) {
         setPrototypeScenarioId('supplement_submitted');
         setHomeScenario('state_i_supplement_sent');
         setAppSubmissionState('supplement_sent');
@@ -623,18 +633,12 @@ export function useStudentPortalWorkflow({
       }
 
       if (isBackendMode()) {
-        apiRequest(
-          `/api/v2/portal/individual/applications/${encodeURIComponent(targetAppId)}/supplement`,
-          {
-            method: 'POST',
-            body: {
-              requestId,
-              explanation: effectiveExplanation,
-              updatedApplication: effectiveApp,
-              isFullyCompleted,
-            },
-          }
-        ).catch(() => {});
+        setNotifications((prev) => prev.map((n) =>
+          n.type === 'supplement_requested' && n.target.supplementRequestId === requestId
+            ? { ...n, isActionResolved: true, isRead: true }
+            : n
+        ));
+        return confirmed;
       }
 
       setStaffApplications((prev) => {
@@ -754,6 +758,7 @@ export function useStudentPortalWorkflow({
     });
   }, [
     activeStoreState.application,
+    setSharedApplication,
     studentIdentity.fullName,
     setPrototypeScenarioId,
     setHomeScenario,

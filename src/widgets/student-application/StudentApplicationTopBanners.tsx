@@ -4,6 +4,7 @@
  */
 
 import React from 'react';
+import { formatSupplementDeadline } from '../../components/supplement/supplementHelpers';
 import { ArrowLeft, Info } from 'lucide-react';
 import { StudentApplicationData } from '../../demo/fixtures/studentApplication';
 import { ApplicationSubmissionState } from '../../components/submission/submissionTypes';
@@ -110,7 +111,7 @@ export const StudentApplicationTopBanners: React.FC<
               activeSupplementRequest?.criterionName || 'Tình nguyện tốt'
             }
             supplementDeadline={
-              activeSupplementRequest?.deadline || '20:00 · 18/10/2026'
+              activeSupplementRequest ? formatSupplementDeadline(activeSupplementRequest) : ''
             }
             reviewedCriteriaCount={
               submissionState === 'all_reviewed' ? 5 : 3
@@ -136,7 +137,7 @@ export const StudentApplicationTopBanners: React.FC<
 
       {submissionState === 'supplement_required' && activeSupplementRequest && (
         <StudentSupplementCoachCard
-          request={activeSupplementRequest}
+          request={{ ...activeSupplementRequest, deadline: formatSupplementDeadline(activeSupplementRequest) }}
           onNavigateToTarget={() => onViewSupplementRequest(activeSupplementRequest.id)}
           onHighlightOfficerMessage={() => {
             const el = document.getElementById('supplement-request-heading');

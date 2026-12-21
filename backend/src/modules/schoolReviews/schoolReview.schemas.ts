@@ -56,7 +56,7 @@ export const CreateSupplementRequestSchema = z.object({
 });
 
 export const ResolveSupplementRequestSchema = z.object({
-  status: z.enum(['RESOLVED_SATISFIED', 'RESOLVED_UNSATISFIED']),
+  status: z.enum(['RESOLVED_SATISFIED', 'RESOLVED_UNSATISFIED', 'CANCELLED']),
   resolutionNote: z.string().max(2000).optional(),
 });
 

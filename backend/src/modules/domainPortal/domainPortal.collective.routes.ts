@@ -6,7 +6,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Router, Request, Response } from 'express';
+import type { Router, Request, RequestHandler, Response } from 'express';
+import { ApiError } from '../../shared/errors/apiError';
+import { asyncHandler } from '../../shared/http/asyncHandler';
+import { dbManager } from '../../shared/database/prismaClient';
 import { MAX_EVIDENCE_SIZE_BYTES, r2StorageClient } from '../../shared/storage/r2StorageClient';
 import {
   ALLOWED_EXTENSIONS,
@@ -40,7 +43,10 @@ const EXT_TO_MIME: Record<string, string> = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 };
 
-export function registerCollectiveAndEvidencePortalRoutes(router: Router): void {
+export function registerCollectiveAndEvidencePortalRoutes(
+  router: Router,
+  deps: { authenticate: RequestHandler }
+): void {
   // =========================================================================
   // 3. COLLECTIVE & WHITE BIRD APPLICATIONS LIFECYCLE
   // =========================================================================
@@ -664,7 +670,7 @@ export function registerCollectiveAndEvidencePortalRoutes(router: Router): void 
   // =========================================================================
   // 4. EVIDENCE UPLOAD / RETRIEVAL & AUDIT LOGS
   // =========================================================================
-  router.post('/evidence/upload', async (req: Request, res: Response): Promise<void> => {
+  router.post('/evidence/upload', deps.authenticate, asyncHandler(async (req: Request, res: Response) => {
     const {
       id: clientEvidenceId,
       ownerTrack,
@@ -743,21 +749,38 @@ export function registerCollectiveAndEvidencePortalRoutes(router: Router): void 
         ? clientR2Bucket.trim()
         : undefined;
 
-    let verifiedInCloudR2 = Boolean(
-      resolvedR2ObjectKey && !base64Content && r2StorageClient.isConfigured() && isNeonDbSyncEnabled()
-    );
+    const onlineDbMode = isNeonDbSyncEnabled();
+    let verifiedInCloudR2 = false;
+    if (!base64Content && remoteEvidenceId && resolvedR2ObjectKey && onlineDbMode && r2StorageClient.isConfigured()) {
+      const prisma = await dbManager.getClient();
+      const finalized = await prisma.evidenceObject.findFirst({
+        where: {
+          id: remoteEvidenceId,
+          objectKey: resolvedR2ObjectKey,
+          ownerUserId: req.actor!.userId,
+          ...(ownerTrack === 'INDIVIDUAL' ? { individualAppId: applicationId } : { collectiveAppId: applicationId }),
+          isFinalized: true,
+          scanStatus: 'CLEAN',
+          deletedAt: null,
+        },
+        select: { bucketName: true },
+      });
+      verifiedInCloudR2 = Boolean(finalized);
+      resolvedR2Bucket = finalized?.bucketName;
+    }
+    if (!verifiedInCloudR2 && (typeof base64Content !== 'string' || !base64Content.trim())) {
+      throw ApiError.badRequest('Máy chủ chưa nhận được nội dung tệp minh chứng. Vui lòng tải lại tệp.', 'EVIDENCE_CONTENT_MISSING');
+    }
 
-    // If client sent base64Content (fallback or IndexedDB recovery sync), push directly to Cloudflare R2 when configured
-    if (base64Content && r2StorageClient.isConfigured() && isNeonDbSyncEnabled()) {
+    // The fallback upload derives its own object key rather than overwriting an existing object.
+    if (base64Content && r2StorageClient.isConfigured() && onlineDbMode) {
       try {
         const cleanBase64 = base64Content.includes(',')
           ? base64Content.slice(base64Content.indexOf(',') + 1)
           : base64Content;
         const bodyBuffer = Buffer.from(cleanBase64, 'base64');
         const sanitizedFileName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
-        const targetObjectKey =
-          resolvedR2ObjectKey ||
-          `evidence/${normalizedTrack.toLowerCase()}/${applicationId}/${evidenceId}-${sanitizedFileName}`;
+        const targetObjectKey = `evidence/${normalizedTrack.toLowerCase()}/${applicationId}/${evidenceId}-${sanitizedFileName}`;
         const mimeType = EXT_TO_MIME[ext] || 'application/pdf';
         const uploaded = await r2StorageClient.putObjectBuffer({
           objectKey: targetObjectKey,
@@ -776,6 +799,10 @@ export function registerCollectiveAndEvidencePortalRoutes(router: Router): void 
       }
     }
 
+    if (!verifiedInCloudR2) {
+      resolvedR2ObjectKey = undefined;
+      resolvedR2Bucket = undefined;
+    }
     const publicTestPath = path.resolve(process.cwd(), 'public/minhchung_test', path.basename(fileName));
     const resolvedViewUrl =
       fileUrl ||
@@ -799,14 +826,13 @@ export function registerCollectiveAndEvidencePortalRoutes(router: Router): void 
       ...(remoteEvidenceId ? { remoteEvidenceId } : {}),
     };
 
-    const onlineDbMode = isNeonDbSyncEnabled();
     if (onlineDbMode) {
-      // Never store base64Content in Node.js RAM in online mode
-      portalState.evidenceIndex.set(evidenceId, metadataRecord);
       const dbRecord: StoredEvidenceRecord = verifiedInCloudR2
         ? metadataRecord
         : { ...metadataRecord, base64Content };
       await persistEvidenceRecordToNeonDb(dbRecord);
+      // Keep large fallback binaries in PostgreSQL instead of the portal's memory.
+      portalState.evidenceIndex.set(evidenceId, metadataRecord);
     } else {
       portalState.evidenceIndex.set(evidenceId, {
         ...metadataRecord,
@@ -817,9 +843,11 @@ export function registerCollectiveAndEvidencePortalRoutes(router: Router): void 
     if (metadataRecord.ownerTrack === 'COLLECTIVE') {
       const colApp = portalState.collectiveApplications.find((c) => c.id === applicationId);
       const reqKey = requirementOrCriterionId.toLowerCase() as 'tt01' | 'tt02' | 'tt03' | 'tt04';
-      if (colApp && colApp.requirements?.[reqKey]) {
+      const collectiveFiles = colApp?.requirements?.[reqKey]?.evidenceFiles || [];
+      if (colApp && colApp.requirements?.[reqKey] &&
+          !collectiveFiles.some((file: Record<string, any>) => file.id === metadataRecord.id)) {
         colApp.requirements[reqKey].evidenceFiles = [
-          ...(colApp.requirements[reqKey].evidenceFiles || []),
+          ...collectiveFiles,
           {
             id: metadataRecord.id,
             name: metadataRecord.name,
@@ -869,11 +897,11 @@ export function registerCollectiveAndEvidencePortalRoutes(router: Router): void 
 
     res.status(201).json({
       success: true,
-      data: onlineDbMode ? metadataRecord : portalState.evidenceIndex.get(evidenceId)!,
+      data: metadataRecord,
     });
-  });
+  }));
 
-  router.get('/evidence/:id', async (req: Request, res: Response): Promise<void> => {
+  router.get('/evidence/:id', asyncHandler(async (req: Request, res: Response): Promise<void> => {
     const targetId = req.params.id;
     let record = portalState.evidenceIndex.get(targetId);
     if (!record) {
@@ -969,8 +997,8 @@ export function registerCollectiveAndEvidencePortalRoutes(router: Router): void 
             r2Bucket: uploaded.bucketName,
             base64Content: undefined,
           };
+          await persistEvidenceRecordToNeonDb(updatedMeta);
           portalState.evidenceIndex.set(record.id, updatedMeta);
-          void persistEvidenceRecordToNeonDb(updatedMeta);
 
           const presignedGet = await r2StorageClient.createPresignedGetUrl({
             objectKey: uploaded.objectKey,
@@ -1007,7 +1035,7 @@ export function registerCollectiveAndEvidencePortalRoutes(router: Router): void 
     }
 
     res.status(200).json({ success: true, data: record });
-  });
+  }));
 
   router.delete('/evidence/:id', (req: Request, res: Response): void => {
     const { id } = req.params;

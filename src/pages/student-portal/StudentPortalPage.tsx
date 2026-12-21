@@ -100,13 +100,13 @@ export interface StudentPortalPageProps {
   pendingDeepLink: ResolvedDeepLinkDestination | null;
   handleConsumeDeepLink: () => void;
   handleApplicationChange: (nextApp: StudentApplicationData) => void;
-  handleApplicationSubmitted: (submittedApp: StudentApplicationData) => void;
+  handleApplicationSubmitted: (submittedApp: StudentApplicationData) => Promise<StudentApplicationData | void> | void;
   handleSupplementBusinessResolved: (
     updatedApp?: StudentApplicationData,
     explanationNote?: string,
     requestId?: string,
     isFullyCompleted?: boolean
-  ) => void;
+  ) => Promise<StudentApplicationData | void> | void;
   handleEvidenceBusinessResolved: (fileId: string) => void;
   isToolbarHidden: boolean;
   setIsToolbarHidden: React.Dispatch<React.SetStateAction<boolean>>;

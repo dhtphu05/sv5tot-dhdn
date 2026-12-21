@@ -1,4 +1,4 @@
-import { isMatchingDeclarationId, isMatchingRequirementId, isSupplementActionAllowed } from '../supplement/supplementHelpers';
+import { findSupplementRequest, isSupplementActionAllowed, matchesSupplementScope } from '../supplement/supplementHelpers';
 import React from 'react';
 import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { ApplicationRequirement, ApplicationDeclaration, ApplicationEvidence } from '../../demo/fixtures/studentApplication';
@@ -32,8 +32,8 @@ export interface RequirementRowProps {
   onOpenAddEvidenceModal?: (reqId: string, declId: string, declTitle: string) => void;
   readOnly?: boolean;
   isSupplementMode?: boolean;
-  supplementRequest?: SupplementRequest | null;
-  supplementChanges?: SupplementChangeRecord | null;
+  supplementRequests?: SupplementRequest[];
+  supplementChangesMap?: Record<string, SupplementChangeRecord>;
   isSupplementWindowClosed?: boolean;
   isSupplementSubmitting?: boolean;
   onSendSupplement?: (requestId: string, explanationNote?: string) => void;
@@ -72,8 +72,8 @@ export const RequirementRow: React.FC<RequirementRowProps> = ({
   onOpenAddEvidenceModal,
   readOnly = false,
   isSupplementMode = false,
-  supplementRequest = null,
-  supplementChanges = null,
+  supplementRequests = [],
+  supplementChangesMap = {},
   isSupplementWindowClosed = false,
   isSupplementSubmitting = false,
   onSendSupplement,
@@ -127,23 +127,19 @@ export const RequirementRow: React.FC<RequirementRowProps> = ({
 
   // Check if any attached evidence file requires verification
   const hasFlaggedEvidence = allEvidenceFiles.some((f) => f.status === 'needs_verification');
-  const hasActiveSupplementForRow = Boolean(
-    isSupplementMode &&
-      supplementRequest &&
-      supplementRequest.status === 'active' &&
-      (isMatchingRequirementId(supplementRequest.requirementId, requirement.id) ||
-        supplementRequest.scopeLevel === 'criterion' ||
-        (supplementRequest.declarationId &&
-          requirement.declarations.some((d) =>
-            isMatchingDeclarationId(supplementRequest.declarationId, d.id)
-          )))
+  const hasActiveSupplementForRow = isSupplementMode && supplementRequests.some(r =>
+    r.status === 'active' && (matchesSupplementScope(r, requirement.criterionId, requirement.id) ||
+      requirement.declarations.some(d => matchesSupplementScope(r, requirement.criterionId, requirement.id, d.id)))
   );
-
-  const canManageRowEvidence =
-    !readOnly ||
-    (hasActiveSupplementForRow &&
-      !isSupplementWindowClosed &&
-      isSupplementActionAllowed(supplementRequest?.allowedActions, 'addEvidence'));
+  const selected = isSupplementMode && !isSupplementWindowClosed && !isSupplementSubmitting
+    ? findSupplementRequest(supplementRequests, requirement.criterionId, requirement.id, primaryDecl?.id)
+    : undefined;
+  const canAddDeclaration = isSupplementMode
+    ? selected && isSupplementActionAllowed(selected.allowedActions, 'addDeclaration')
+    : !readOnly;
+  const canManageRowEvidence = isSupplementMode
+    ? declarationCount === 1 && selected && isSupplementActionAllowed(selected.allowedActions, 'addEvidence')
+    : !readOnly;
 
   // Determine row status in draft vs submitted/under review/supplement mode (Prompt 9 Section 18 & Prompt 10 Section 11, 49)
   const getRowStatus = (): { status: RequirementStatus; customLabel?: string } => {
@@ -254,7 +250,7 @@ export const RequirementRow: React.FC<RequirementRowProps> = ({
           </span>
           <EvidenceCell
             files={allEvidenceFiles}
-            editable={!readOnly}
+            editable={Boolean(canManageRowEvidence)}
             isDeclarationEmpty={declarationCount === 0}
             onFileClick={onInspectEvidence}
             onExpandListClick={onToggleExpand}
@@ -344,7 +340,7 @@ export const RequirementRow: React.FC<RequirementRowProps> = ({
                   —
                 </span>
               </div>
-              {(!readOnly || hasActiveSupplementForRow) && (
+              {canAddDeclaration && (
                 <button
                   type="button"
                   onClick={(e) => {
@@ -404,7 +400,7 @@ export const RequirementRow: React.FC<RequirementRowProps> = ({
         <div className="grid-col-3 px-6 border-l border-[#E3EBF1] min-w-0 flex items-center h-full overflow-hidden">
           <EvidenceCell
             files={allEvidenceFiles}
-            editable={canManageRowEvidence}
+            editable={Boolean(canManageRowEvidence)}
             isDeclarationEmpty={declarationCount === 0}
             onFileClick={onInspectEvidence}
             onExpandListClick={onToggleExpand}
@@ -465,8 +461,8 @@ export const RequirementRow: React.FC<RequirementRowProps> = ({
             onOpenAddEvidenceModal={onOpenAddEvidenceModal}
             readOnly={readOnly}
             isSupplementMode={isSupplementMode}
-            supplementRequest={supplementRequest}
-            supplementChanges={supplementChanges}
+            supplementRequests={supplementRequests}
+            supplementChangesMap={supplementChangesMap}
             isSupplementWindowClosed={isSupplementWindowClosed}
             isSupplementSubmitting={isSupplementSubmitting}
             onSendSupplement={onSendSupplement}

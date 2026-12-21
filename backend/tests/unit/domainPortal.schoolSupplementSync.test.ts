@@ -3,7 +3,31 @@ import { test } from 'node:test';
 import {
   mergeSavedSchoolSupplementRequests,
   mergeSchoolReviewStudentApplication,
+  withSchoolSupplementLock,
 } from '../../src/modules/domainPortal/domainPortal.schoolSupplementSync';
+
+test('a student submission and a recall for the same application cannot overwrite each other', async () => {
+  const order: string[] = [];
+  const submit = withSchoolSupplementLock('a', async () => {
+    order.push('submit');
+    await new Promise(resolve => setImmediate(resolve));
+    order.push('saved');
+    throw new Error('failed');
+  });
+  const recall = withSchoolSupplementLock('a', async () => order.push('recall'));
+  await withSchoolSupplementLock('other', async () => order.push('other'));
+  await assert.rejects(submit, /failed/);
+  await recall;
+  assert.deepEqual(order, ['submit', 'other', 'saved', 'recall']);
+  assert.equal(await withSchoolSupplementLock('a', async () => 'ready'), 'ready');
+});
+
+test('a browser save cannot re-open a recalled school request or hide another open request', () => {
+  const cancelled = { id: 'r1', status: 'completed', staffStatus: 'closed', resolutionStatus: 'CANCELLED' };
+  const old = { id: 'r1', status: 'active', staffStatus: 'waiting_student' };
+  const pending = { ...old, id: 'r2' };
+  assert.deepEqual(mergeSavedSchoolSupplementRequests([old], [cancelled, pending], [old]), [cancelled, pending]);
+});
 
 test('school review saves retain canonical request state and reject fabricated copies', () => {
   const stale = { id: 'canonical', status: 'active', staffStatus: 'waiting_student' };

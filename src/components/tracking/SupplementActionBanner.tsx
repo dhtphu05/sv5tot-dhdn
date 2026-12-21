@@ -5,6 +5,7 @@
  */
 
 import React from 'react';
+import { formatSupplementDeadline, isSupplementDeadlinePassed, isStudentVisibleSupplement } from '../supplement/supplementHelpers';
 import { AlertCircle, ArrowRight, Clock, Send, ShieldAlert, CheckCircle2 } from 'lucide-react';
 import { Button } from '../buttons/Button';
 import { SupplementRequest, SupplementChangeRecord } from '../supplement/supplementTypes';
@@ -28,12 +29,11 @@ export const SupplementActionBanner: React.FC<SupplementActionBannerProps> = ({
   onViewSupplement,
   changesMap,
   onSendSupplement,
-  isWindowClosed = false,
+  isWindowClosed: windowClosed = false,
   isSubmitting = false,
   className = '',
 }) => {
-  const activeRequests = requests.filter((r) => r.status === 'active');
-  const displayRequests = activeRequests.length > 0 ? activeRequests : requests;
+  const displayRequests = requests.filter(r => r.status === 'active' && isStudentVisibleSupplement(r));
 
   if (!displayRequests || displayRequests.length === 0) return null;
 
@@ -42,6 +42,8 @@ export const SupplementActionBanner: React.FC<SupplementActionBannerProps> = ({
     displayRequests.find((r) => r.id === activeRequestId) ||
     displayRequests[0];
 
+  const deadline = formatSupplementDeadline(activeReq);
+  const isWindowClosed = windowClosed || isSupplementDeadlinePassed(activeReq);
   const hasMultiple = displayRequests.length > 1;
   const changes = activeReq ? changesMap[activeReq.id] : null;
   const hasPendingChanges = Boolean(
@@ -134,18 +136,12 @@ export const SupplementActionBanner: React.FC<SupplementActionBannerProps> = ({
             </p>
 
             <div className="flex items-center gap-3 text-[12px] text-[#A74E06] font-medium mt-1.5 flex-wrap">
-              {activeReq.deadline && (
+              {deadline && (
                 <div className="flex items-center gap-1.5">
                   <Clock size={13} className="shrink-0" />
                   <span>Hạn gửi bổ sung:</span>
-                  <strong className="font-bold">{activeReq.deadline}</strong>
+                  <strong className="font-bold">{deadline}</strong>
                 </div>
-              )}
-
-              {activeReq.isDeadlinePassed && !isWindowClosed && (
-                <span className="text-[11px] text-[#92400E] bg-[#FEF3C7] border border-[#FDE68A] px-2 py-0.5 rounded-[4px]">
-                  Hạn đề nghị đã qua. Bạn vẫn có thể gửi thông tin bổ sung khi hệ thống còn nhận.
-                </span>
               )}
 
               {isWindowClosed && (
@@ -158,7 +154,7 @@ export const SupplementActionBanner: React.FC<SupplementActionBannerProps> = ({
               {hasPendingChanges && (
                 <span className="text-[11.5px] font-semibold text-[#15803D] bg-[#DCFCE7] border border-[#BBF7D0] px-2 py-0.5 rounded-[4px] flex items-center gap-1">
                   <CheckCircle2 size={12} />
-                  <span>Đã có nội dung mới sẵn sàng gửi</span>
+                  <span>Đã lưu nháp, chưa gửi bổ sung</span>
                 </span>
               )}
             </div>

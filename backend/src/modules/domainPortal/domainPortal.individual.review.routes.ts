@@ -23,10 +23,17 @@ import {
   collectCriterionDeclarations,
   ensureAllSubmittedApplicationsHaveStaffRecords,
 } from './domainPortal.individual.sync';
+import { assertNoPortalSubmission } from './domainPortal.submission';
 import {
   mergeSavedSchoolSupplementRequests,
   mergeSchoolReviewStudentApplication,
 } from './domainPortal.schoolSupplementSync';
+
+function submittedApplication(application?: Record<string, unknown>) {
+  if (!application || !('pendingRevision' in application)) return application;
+  const { pendingRevision: _pendingRevision, ...submitted } = application;
+  return submitted;
+}
 
 export function registerIndividualReviewPortalRoutes(router: Router): void {
   router.get('/individual/applications', (_req: Request, res: Response): void => {
@@ -43,7 +50,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
           r.schoolPreliminaryStatus === 'school_not_submitted'
             ? 'pending_intake'
             : r.schoolPreliminaryStatus || 'pending_intake',
-        studentApplication: portalState.studentApplications[r.applicationId] || undefined,
+        studentApplication: submittedApplication(portalState.studentApplications[r.applicationId]),
       }));
     res.status(200).json({
       success: true,
@@ -73,7 +80,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
           record.schoolPreliminaryStatus === 'school_not_submitted'
             ? 'pending_intake'
             : record.schoolPreliminaryStatus || 'pending_intake',
-        studentApplication: portalState.studentApplications[record.applicationId] || undefined,
+        studentApplication: submittedApplication(portalState.studentApplications[record.applicationId]),
       },
     });
   });
@@ -97,7 +104,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
           r.schoolPreliminaryStatus === 'school_not_submitted'
             ? 'pending_intake'
             : r.schoolPreliminaryStatus || 'pending_intake',
-        studentApplication: portalState.studentApplications[r.applicationId] || undefined,
+        studentApplication: submittedApplication(portalState.studentApplications[r.applicationId]),
       }));
     res.status(200).json({ success: true, count: list.length, data: list });
   });
@@ -127,6 +134,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
       );
       const updated = {
         ...current,
+        studentApplication: submittedApplication(current.studentApplication),
         schoolPreliminaryStatus: 'under_review',
         criteriaReview: nextCriteria,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -164,8 +172,8 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
         applicationId: id,
         workspace: record?.workspaceState || null,
         workspaceState: record?.workspaceState || null,
-        studentApplication: studentApplication || null,
-        record: record || null,
+        studentApplication: submittedApplication(studentApplication) || null,
+        record: record ? { ...record, studentApplication: submittedApplication(record.studentApplication) } : null,
       },
     });
   });
@@ -175,6 +183,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
     requireAllowedRoles('SCHOOL_OFFICER', 'CITY_OFFICER', 'CITY_MANAGER', 'ADMIN'),
     (req: Request, res: Response): void => {
       const { id } = req.params;
+      assertNoPortalSubmission('INDIVIDUAL', id);
       const {
         workspaceState: rawWorkspaceState,
         workspace,
@@ -271,7 +280,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
             : studentApplication.criteria || existingStuApp.criteria;
         portalState.studentApplications[id] = {
           ...existingStuApp,
-          ...studentApplication,
+          ...submittedApplication(studentApplication),
           reviewStage: existingStuApp.reviewStage || expectedStage,
           status: existingStuApp.status || 'under_review',
           schoolPreliminaryStatus: current.schoolPreliminaryStatus,
@@ -423,7 +432,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
           (typeof cr.noteSummary === 'string' && cr.noteSummary.startsWith('Không đạt'))
       );
 
-      const updated = {
+      const nextReview = {
         ...current,
         workspaceState: workspaceState || current.workspaceState,
         workflowStatus:
@@ -501,10 +510,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
             },
         updatedAt: 'Vừa cập nhật',
         updatedSortKey: Date.now(),
-        studentApplication: portalState.studentApplications[id] || current.studentApplication,
       };
-
-      portalState.individualStaffRecords[idx] = updated;
 
       if (!isSchoolReview && studentSupplementCreated && portalState.studentApplications[id]) {
         const stuApp = portalState.studentApplications[id];
@@ -558,6 +564,11 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
           }
         }
       }
+      const updated = {
+        ...nextReview,
+        studentApplication: submittedApplication(portalState.studentApplications[id] || current.studentApplication),
+      };
+      portalState.individualStaffRecords[idx] = updated;
       savePortalStateToDisk();
 
       appendPortalAuditLog({
@@ -663,7 +674,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
               ? undefined
               : current.schoolReviewSummary?.notRecommendedReason,
         },
-        studentApplication: portalState.studentApplications[id] || current.studentApplication,
+        studentApplication: submittedApplication(portalState.studentApplications[id] || current.studentApplication),
       };
       portalState.individualStaffRecords[idx] = updated;
       savePortalStateToDisk();
@@ -741,7 +752,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
           recommendation: 'recommended',
         },
         latestOperationalNote: `Đã chuyển từ ${current.schoolReviewUnitName || 'Đơn vị xét sơ tuyển'} lên Hội Sinh viên Đại học Đà Nẵng (${now}).`,
-        studentApplication: portalState.studentApplications[id] || current.studentApplication,
+        studentApplication: submittedApplication(portalState.studentApplications[id] || current.studentApplication),
       };
       portalState.individualStaffRecords[idx] = updated;
       savePortalStateToDisk();
@@ -794,7 +805,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
           assignedBy: actor.name,
           reason,
         },
-        studentApplication: portalState.studentApplications[id] || current.studentApplication,
+        studentApplication: submittedApplication(portalState.studentApplications[id] || current.studentApplication),
       };
       portalState.individualStaffRecords[idx] = updated;
       savePortalStateToDisk();
@@ -859,7 +870,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
           decidedAt: new Date().toISOString(),
           decidedBy: actor.name,
         },
-        studentApplication: portalState.studentApplications[id] || current.studentApplication,
+        studentApplication: submittedApplication(portalState.studentApplications[id] || current.studentApplication),
       };
       portalState.individualStaffRecords[idx] = updated;
       savePortalStateToDisk();

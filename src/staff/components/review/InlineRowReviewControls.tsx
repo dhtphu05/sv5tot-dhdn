@@ -404,6 +404,10 @@ export const InlineRowReviewControls: React.FC<InlineRowReviewControlsProps> = (
             onClick={(e) => {
               e.stopPropagation();
               if (!canMutate) return;
+              if (isSchoolStage && isNeedsSupplement && onOpenSupplementModal) {
+                handleOpenSupplement(e);
+                return;
+              }
               onUpdateScopeStatus(
                 {
                   criterionId,

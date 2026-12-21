@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createApp, resetDomainPortalState } from '../../backend/src/app/createApp';
 import { FakeIdentityRepository } from '../../backend/tests/fakes/fakeIdentityRepository';
+import { FakeSeasonRepository } from '../../backend/tests/fakes/fakeSeasonRepository';
 import { FakeSessionRepository } from '../../backend/tests/fakes/fakeSessionRepository';
 import { FakeEvidenceRepository } from '../../backend/tests/fakes/fakeEvidenceRepository';
 import { FakeIndividualApplicationRepository } from '../../backend/tests/fakes/fakeIndividualApplicationRepository';
@@ -41,8 +42,22 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
 
   before(async () => {
     resetDomainPortalState();
+    const seasonRepo = new FakeSeasonRepository();
+    await seasonRepo.update('season-2025-2026', {
+      individualSubmissionStart: new Date(Date.now() - 86_400_000),
+      individualSubmissionEnd: new Date(Date.now() + 86_400_000),
+    });
+    const identityRepo = new FakeIdentityRepository();
+    await identityRepo.createStudent({
+      email: 'thuha.le@due.udn.vn',
+      studentCode: '201122334',
+      fullName: 'Lê Thị Thu Hà',
+      institutionId: 'inst-due',
+      passwordHash: '',
+    });
     const app = createApp({
-      identityRepo: new FakeIdentityRepository(),
+      identityRepo,
+      seasonRepo,
       sessionRepo: new FakeSessionRepository(),
       evidenceRepo: new FakeEvidenceRepository(),
       applicationRepo,
@@ -594,6 +609,11 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
     const { buildCleanStudentApplication } = await import('../demo/fixtures/studentApplication');
 
     // 1. Student logs in & creates clean application for Trường Đại học Kinh tế - ĐHĐN (inst-due -> unit-due)
+    const loginStudent = () => services.auth.loginWithCredentials({
+      email: 'thuha.le@due.udn.vn',
+      preferredTrack: 'INDIVIDUAL',
+    });
+    await loginStudent();
     const studentApp = buildCleanStudentApplication({
       fullName: 'Lê Thị Thu Hà',
       studentId: '201122334',
@@ -618,6 +638,7 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
 
     // 2. Upload evidence with explicit client id so officers can preview across browsers
     const clientEvId = 'ev-client-due-2026-001';
+    const evidenceContent = Buffer.from('%PDF-1.4 Khoa luan tot nghiep 9.2');
     const uploadedEvRes = await apiRequest<{
       success: boolean;
       data: { id: string; name: string; base64Content?: string };
@@ -630,8 +651,8 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
         requirementOrCriterionId: 'academic-thesis',
         fileName: 'khoa-luan-tot-nghiep-9.2.pdf',
         fileType: 'pdf',
-        fileSizeBytes: 2048,
-        base64Content: Buffer.from('%PDF-1.4 Khoa luan tot nghiep 9.2').toString('base64'),
+        fileSizeBytes: evidenceContent.length,
+        base64Content: evidenceContent.toString('base64'),
       },
     });
     assert.equal(uploadedEvRes.data.id, clientEvId);
@@ -702,10 +723,10 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
     addDeclToGroupReq('volunteer', 'volunteer-campaign', {
       id: 'decl-due-vol',
       requirementId: 'volunteer-campaign',
-      title: 'Chiến dịch Mùa hè xanh 2026 (05 ngày tình nguyện)',
-      description: 'Tham gia đội hình tình nguyện tại huyện Hòa Vang',
+      value: 'Chiến dịch Mùa hè xanh 2026 (05 ngày tình nguyện)',
+      detail: 'Tham gia đội hình tình nguyện tại huyện Hòa Vang',
       metadata: { volunteerDays: '5' },
-      evidence: [],
+      evidenceFiles: [],
     });
     addDeclToGroupReq('integration', 'integration-skills', {
       id: 'decl-due-skills',
@@ -907,7 +928,7 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
       declarationTitle: 'Chiến dịch Mùa hè xanh 2026 (05 ngày tình nguyện)',
       scopeLevel: 'declaration',
       message: requestReason,
-      allowedActions: ['editText', 'addEvidence'],
+      allowedActions: ['editDeclaration', 'addEvidence'],
       status: 'active',
       staffStatus: 'waiting_student',
     };
@@ -952,6 +973,7 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
     });
 
     // Student reloads -> sees supplement_required & supplementRequests & preserved otherAchievements
+    await loginStudent();
     const reloadedStudentApp = await services.individual.getStudentApplication(studentApp.applicationId);
     assert.equal(reloadedStudentApp?.status, 'supplement_required');
     assert.equal(reloadedStudentApp?.supplementRequests?.length, 1);
@@ -962,17 +984,17 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
     addDeclToGroupReq('volunteer', 'volunteer-campaign', {
       id: 'decl-due-vol',
       requirementId: 'volunteer-campaign',
-      title: 'Chiến dịch Mùa hè xanh 2026 (05 ngày tình nguyện - QĐ số 45/QĐ-HSV)',
-      description: 'Đã bổ sung số QĐ công nhận chiến sĩ Mùa hè xanh 2026',
+      value: 'Chiến dịch Mùa hè xanh 2026 (05 ngày tình nguyện - QĐ số 45/QĐ-HSV)',
+      detail: 'Đã bổ sung số QĐ công nhận chiến sĩ Mùa hè xanh 2026',
       metadata: { volunteerDays: '5', decisionNo: '45/QĐ-HSV' },
-      evidence: [],
+      evidenceFiles: [],
     });
     studentApp.status = 'supplement_sent';
     studentApp.supplementRequests = [
       { ...supReq, status: 'completed', staffStatus: 'student_returned', studentNote: 'Em đã bổ sung số QĐ ạ.' } as any,
     ];
 
-    await apiRequest(`/api/v2/portal/individual/applications/${studentApp.applicationId}/supplement`, {
+    const response = await apiRequest<{ confirmedRequestId: string }>(`/api/v2/portal/individual/applications/${studentApp.applicationId}/supplement`, {
       method: 'POST',
       body: {
         requestId: supplement.id,
@@ -982,12 +1004,17 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
       },
     });
 
+    assert.equal(response.confirmedRequestId, supplement.id);
     const returnedStudentApp = await services.individual.getStudentApplication(studentApp.applicationId);
     assert.equal(returnedStudentApp?.supplementRequests?.length, 1);
     assert.equal(returnedStudentApp?.supplementRequests?.[0].id, supplement.id);
     assert.equal(returnedStudentApp?.supplementRequests?.[0].staffStatus, 'student_returned');
 
     // 7. School Officer completes preliminary review & forwards to City
+    await services.auth.loginWithCredentials({
+      email: 'canbo.due@udn.vn',
+      preferredTrack: 'STAFF',
+    });
     await services.schoolReview.completeSchoolPreliminaryReview({
       applicationId: studentApp.applicationId,
       recommendation: 'recommended',
@@ -1004,6 +1031,11 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
     assert.equal((forwarded.record as any).studentApplication?.otherAchievements?.length, 2);
 
     // 8. City Officer lists applications & opens workspace -> 100% of declarations, otherAchievements, supplement updates, and metadata preserved!
+    const officer = await services.auth.loginWithCredentials({
+      email: 'canbo.dhdn@udn.vn',
+      preferredTrack: 'STAFF',
+    });
+    assert.equal(officer.user.role, 'CITY_OFFICER');
     const cityApps = await services.individual.listApplications();
     const cityRecord = cityApps.find((r) => r.applicationId === studentApp.applicationId);
     assert.ok(cityRecord);
@@ -1028,8 +1060,8 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
       'volunteer-campaign'
     );
     assert.equal(cityVolDecls.length, 1);
-    const cityVolTitle = (cityVolDecls[0] as any).title || cityVolDecls[0].value || '';
-    assert.ok(cityVolTitle.includes('QĐ số 45/QĐ-HSV'));
+    assert.ok(cityVolDecls[0].value.includes('QĐ số 45/QĐ-HSV'));
+    assert.equal(cityVolDecls[0].detail, 'Đã bổ sung số QĐ công nhận chiến sĩ Mùa hè xanh 2026');
     assert.equal(cityVolDecls[0].metadata?.decisionNo, '45/QĐ-HSV');
 
     const cityThesisDecls = getDeclarationsForRequirement(

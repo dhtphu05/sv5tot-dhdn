@@ -69,7 +69,7 @@ export interface SupplementRequestFormModalProps {
   initialDraftMessage?: string;
   onClose: () => void;
   onConfirmSend: (payload: SupplementRequestFormPayload) => boolean | Promise<boolean>;
-  onRevokeSupplement?: () => void;
+  onRevokeSupplement?: (scope: SelectedReviewScope, requestId: string) => Promise<void>;
 }
 
 export const SupplementRequestFormModal: React.FC<
@@ -136,14 +136,14 @@ export const SupplementRequestFormModal: React.FC<
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isSubmitting) {
         e.preventDefault();
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, isSubmitting]);
 
   if (!isOpen) return null;
 
@@ -198,6 +198,20 @@ export const SupplementRequestFormModal: React.FC<
     setValidationError(null);
     setSubmitError(null);
     setStep('confirm');
+  };
+
+  const handleRevoke = async () => {
+    if (isSubmitting || !existingActiveRequest || !onRevokeSupplement) return;
+    setIsSubmitting(true);
+    setSubmitError(null);
+    try {
+      await onRevokeSupplement(scope, existingActiveRequest.id);
+      onClose();
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : 'Chưa thể thu hồi yêu cầu bổ sung.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleFinalSend = async () => {
@@ -268,6 +282,7 @@ export const SupplementRequestFormModal: React.FC<
           <button
             type="button"
             onClick={onClose}
+            disabled={isSubmitting}
             aria-label="Đóng"
             className="p-1.5 rounded-[10px] text-[#526B7C] hover:text-[#0F2335] hover:bg-[#EEF3F7] cursor-pointer transition-colors"
           >
@@ -380,26 +395,26 @@ export const SupplementRequestFormModal: React.FC<
               </div>
             </div>
 
+            {submitError && <p role="alert" className="text-[13px] text-[#DC2626]">{submitError}</p>}
+
             {/* Action Buttons */}
             <div className="pt-2 border-t border-[#F0F4F8] flex items-center justify-between gap-2.5">
               {onRevokeSupplement ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    onRevokeSupplement();
-                    onClose();
-                  }}
+                  disabled={isSubmitting}
+                  onClick={handleRevoke}
                   className="h-[38px] px-3.5 rounded-[12px] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] font-semibold text-[12.5px] inline-flex items-center gap-1.5 cursor-pointer transition-colors border border-[#FECACA]"
                   title="Thu hồi yêu cầu bổ sung và chuyển lại về trạng thái Chưa xét"
                 >
                   <RotateCcw size={13.5} />
-                  <span>Thu hồi yêu cầu bổ sung</span>
+                  <span>{isSubmitting ? 'Đang thu hồi…' : 'Thu hồi yêu cầu bổ sung'}</span>
                 </button>
               ) : (
                 <div />
               )}
 
-              <Button variant="secondary" size="sm" onClick={onClose}>
+              <Button variant="secondary" size="sm" onClick={onClose} disabled={isSubmitting}>
                 Đóng
               </Button>
             </div>

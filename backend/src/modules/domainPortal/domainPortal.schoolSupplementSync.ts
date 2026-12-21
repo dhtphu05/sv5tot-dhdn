@@ -1,6 +1,24 @@
 // Portal snapshots include legacy requests alongside canonical school requests.
 type PortalRequest = Record<string, unknown> & { id: string };
 
+// Both student returns and staff recalls replace this application's portal snapshot.
+const pendingWrites = new Map<string, Promise<void>>();
+
+export async function withSchoolSupplementLock<T>(
+  applicationId: string,
+  action: () => Promise<T>
+): Promise<T> {
+  const previous = pendingWrites.get(applicationId) ?? Promise.resolve();
+  const writing = previous.then(action);
+  const settled = writing.then(() => undefined, () => undefined);
+  pendingWrites.set(applicationId, settled);
+  try {
+    return await writing;
+  } finally {
+    if (pendingWrites.get(applicationId) === settled) pendingWrites.delete(applicationId);
+  }
+}
+
 function isPortalRequest(value: unknown): value is PortalRequest {
   return Boolean(value && typeof value === 'object' && 'id' in value &&
     typeof value.id === 'string' && value.id);

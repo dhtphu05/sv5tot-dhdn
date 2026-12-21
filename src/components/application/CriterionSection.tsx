@@ -1,4 +1,4 @@
-import { isMatchingDeclarationId, isMatchingRequirementId } from '../supplement/supplementHelpers';
+import { isStudentVisibleSupplement } from '../supplement/supplementHelpers';
 import React, { useState } from 'react';
 import { ChevronDown, BookOpen } from 'lucide-react';
 import {
@@ -111,15 +111,11 @@ export const CriterionSection: React.FC<CriterionSectionProps> = ({
   };
 
   // Find supplement requests targeting this criterion
-  const criterionRequests = supplementRequests.filter((r) =>
-    r.criterionId === criterion.id ||
-    criterion.requirements.some((req) =>
-      isMatchingRequirementId(r.requirementId, req.id) ||
-      (r.declarationId &&
-        req.declarations?.some((d) => isMatchingDeclarationId(r.declarationId, d.id)))
-    )
+  const criterionRequests = supplementRequests.filter(r =>
+    r.criterionId === criterion.id && isStudentVisibleSupplement(r)
   );
-  const hasActiveSupplement = criterionRequests.some((r) => r.status === 'active');
+  const activeCount = criterionRequests.filter(r => r.status === 'active').length;
+  const hasActiveSupplement = activeCount > 0;
 
   const hasDeclaredItems = criterion.requirements.some(
     (r) => r.declarations && r.declarations.length > 0
@@ -222,44 +218,6 @@ export const CriterionSection: React.FC<CriterionSectionProps> = ({
   const progressSummary = getCriterionProgressSummary();
   const totalGroups = criterion.groups?.length || 0;
 
-  // Helper to resolve the specific request and changes for a requirement row
-  const getReqSupplementProps = (req: ApplicationRequirement) => {
-    let reqSupplement: SupplementRequest | null | undefined = criterionRequests.find((r) => {
-      if (r.status !== 'active') return false;
-      if (isMatchingRequirementId(r.requirementId, req.id)) return true;
-      if (
-        r.declarationId &&
-        req.declarations?.some((d) => isMatchingDeclarationId(r.declarationId, d.id))
-      )
-        return true;
-      return false;
-    });
-
-    if (!reqSupplement) {
-      reqSupplement = criterionRequests.find(
-        (r) => r.status === 'active' && r.scopeLevel === 'criterion'
-      );
-    }
-
-    if (!reqSupplement) {
-      reqSupplement =
-        criterionRequests.find((r) => {
-          if (isMatchingRequirementId(r.requirementId, req.id)) return true;
-          if (
-            r.declarationId &&
-            req.declarations?.some((d) => isMatchingDeclarationId(r.declarationId, d.id))
-          )
-            return true;
-          return false;
-        }) ||
-        criterionRequests.find((r) => r.scopeLevel === 'criterion') ||
-        null;
-    }
-
-    const reqChanges = reqSupplement ? supplementChangesMap[reqSupplement.id] || null : null;
-    return { reqSupplement, reqChanges };
-  };
-
   return (
     <div
       id={`criterion-section-${criterion.id}`}
@@ -353,7 +311,7 @@ export const CriterionSection: React.FC<CriterionSectionProps> = ({
         <div className="grid-col-4 pl-6 border-l border-[#E3EBF1] flex items-center justify-end h-full min-w-0">
           {hasActiveSupplement && isExpanded ? (
             <span className="text-[11.5px] font-semibold text-[#8C3A19] whitespace-nowrap">
-              1 nội dung cần bổ sung
+              {activeCount} nội dung cần bổ sung
             </span>
           ) : (
             <StatusChip
@@ -407,7 +365,6 @@ export const CriterionSection: React.FC<CriterionSectionProps> = ({
                       return (
                         <div className="divide-y divide-[#EBF1F5] bg-white">
                           {visibleRequirements.map((req, reqIdx) => {
-                            const { reqSupplement, reqChanges } = getReqSupplementProps(req);
                             return (
                               <RequirementRow
                                 key={req.id}
@@ -434,8 +391,8 @@ export const CriterionSection: React.FC<CriterionSectionProps> = ({
                                 onOpenAddEvidenceModal={onOpenAddEvidenceModal}
                                 readOnly={readOnly}
                                 isSupplementMode={isSupplementMode}
-                                supplementRequest={reqSupplement}
-                                supplementChanges={reqChanges}
+                                supplementRequests={criterionRequests}
+                                supplementChangesMap={supplementChangesMap}
                                 isSupplementWindowClosed={isSupplementWindowClosed}
                                 isSupplementSubmitting={isSupplementSubmitting}
                                 onSendSupplement={onSendSupplement}
@@ -459,7 +416,6 @@ export const CriterionSection: React.FC<CriterionSectionProps> = ({
           ) : (
             <div className="divide-y divide-[#DCE7EE] bg-white">
               {criterion.requirements.map((req) => {
-                const { reqSupplement, reqChanges } = getReqSupplementProps(req);
                 return (
                   <RequirementRow
                     key={req.id}
@@ -481,8 +437,8 @@ export const CriterionSection: React.FC<CriterionSectionProps> = ({
                     onOpenAddEvidenceModal={onOpenAddEvidenceModal}
                     readOnly={readOnly}
                     isSupplementMode={isSupplementMode}
-                    supplementRequest={reqSupplement}
-                    supplementChanges={reqChanges}
+                    supplementRequests={criterionRequests}
+                    supplementChangesMap={supplementChangesMap}
                     isSupplementWindowClosed={isSupplementWindowClosed}
                     isSupplementSubmitting={isSupplementSubmitting}
                     onSendSupplement={onSendSupplement}

@@ -963,10 +963,22 @@ export function getActiveSupplementForScope(
   scope?: Partial<SelectedReviewScope>
 ) {
   if (!workspace?.supplementRequests) return undefined;
+  const prefix = workspace.applicationId + '__';
+  const declaration = (id?: string | null) => id?.startsWith(prefix) ? id.slice(prefix.length) : id || '';
   return workspace.supplementRequests.find((req) => {
-    const isActive =
-      req.status === 'active' && req.staffStatus === 'waiting_student';
-    if (!isActive) return false;
+    if (req.staffStatus !== 'waiting_student') return false;
+    if (!workspace.reviewStage || workspace.reviewStage === 'SCHOOL') {
+      if (!['active', 'open'].includes(req.status)) return false;
+      if (req.originatingReviewStage && req.originatingReviewStage !== 'SCHOOL') return false;
+      if (!scope) return true;
+      // A school recall targets one request, never the first child of a requirement.
+      return (
+        req.criterionId === scope.criterionId &&
+        (req.requirementId || '') === (scope.requirementId || '') &&
+        declaration(req.declarationId) === declaration(scope.declarationId)
+      );
+    }
+    if (req.status !== 'active') return false;
     if (!scope) return true;
     if (scope.declarationId && req.declarationId) {
       return req.declarationId === scope.declarationId;

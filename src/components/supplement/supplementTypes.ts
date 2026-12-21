@@ -52,6 +52,8 @@ export interface SupplementRequest {
   message: string;
   requestedAt: string; // e.g. "16/10/2026 · 09:20"
   deadline?: string;   // e.g. "20:00 · 18/10/2026"
+  deadlineAt?: string;
+  resolutionStatus?: string;
   isDeadlinePassed?: boolean;
   allowedActions: SupplementAllowedAction[];
   status: 'active' | 'completed' | 'cancelled';

@@ -103,6 +103,28 @@ describe('Individual review workspace stages', () => {
     });
   }
 
+  for (const path of [
+    '/individual/applications',
+    '/school-review/applications',
+    '/individual/applications/:id',
+    '/individual/applications/:id/review-workspace',
+  ]) {
+    it(`keeps pending revisions private on GET ${path}`, async () => {
+      const id = 'WORKSPACE-DRAFT-' + path.replaceAll('/', '-');
+      const { student, staff } = seed(id, 'SCHOOL');
+      const draft = { otherAchievements: [{ id: 'decl-1', evidenceFiles: [{ id: 'private-file' }] }] };
+      portalState.studentApplications[id].pendingRevision = structuredClone(draft);
+      const response = await fetch(baseUrl + path.replace(':id', encodeURIComponent(id)));
+      assert.equal(response.status, 200);
+      const { data } = await response.json();
+      const row = Array.isArray(data) ? data.find(item => item.applicationId === id) : data;
+      assert.deepEqual(row.studentApplication, student);
+      if (row.record) assert.deepEqual(row.record.studentApplication, student);
+      assert.deepEqual((row.record || row).workspaceState, staff.workspaceState);
+      assert.deepEqual(portalState.studentApplications[id], { ...student, pendingRevision: draft });
+    });
+  }
+
   it('leaves the school review and evidence intact when an officer syncs a school-stage review', async () => {
     const id = 'WORKSPACE-SCHOOL-READ-ONLY';
     const beforeState = seed(id, 'SCHOOL');
@@ -184,16 +206,26 @@ describe('Individual review workspace stages', () => {
     assert.deepEqual(portalState.studentApplications[id].pendingRevision, currentDraft);
     const record = portalState.individualStaffRecords.find(item => item.applicationId === id);
     assert.deepEqual(record?.studentApplication?.otherAchievements, currentEvidence);
+    assert.equal(record?.studentApplication?.pendingRevision, undefined);
+    assert.equal((await response.json()).data.studentApplication.pendingRevision, undefined);
   });
 
   it('lets a city officer finish the five criteria after the school has forwarded the dossier', async () => {
     const id = 'WORKSPACE-FORWARDED-CITY';
     const beforeState = seed(id, 'CITY');
-    const response = await sync(id, 'CITY_OFFICER', 'CITY');
+    const draft = { criteria: [{ id: 'draft' }] };
+    portalState.studentApplications[id].pendingRevision = structuredClone(draft);
+    const response = await sync(id, 'CITY_OFFICER', 'CITY', {
+      studentApplication: { ...beforeState.student, pendingRevision: { criteria: [] } },
+    });
     assert.equal(response.status, 200);
     const student = portalState.studentApplications[id];
     assert.equal(student.reviewStage, 'COMMITTEE');
     assert.equal(student.status, 'all_reviewed');
+    assert.deepEqual(student.pendingRevision, draft);
+    const { data } = await response.json();
+    assert.equal(data.studentApplication.pendingRevision, undefined);
+    assert.equal(data.studentApplication.status, 'all_reviewed');
     assert.deepEqual(student.otherAchievements, beforeState.student.otherAchievements);
     assert.deepEqual(student.supplementRequests, beforeState.student.supplementRequests);
   });

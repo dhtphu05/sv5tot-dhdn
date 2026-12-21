@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import { FakeIndividualApplicationRepository } from '../fakes/fakeIndividualApplicationRepository';
 import { FakeSchoolReviewRepository } from '../fakes/fakeSchoolReviewRepository';
 import { SchoolReviewService } from '../../src/modules/schoolReviews/schoolReview.service';
+import { ResolveSupplementRequestSchema } from '../../src/modules/schoolReviews/schoolReview.schemas';
+import { PrismaSchoolReviewRepository } from '../../src/modules/schoolReviews/prismaSchoolReview.repository';
 import type { AuthenticatedActor } from '../../src/modules/authorization/authorization.types';
 import type { IndividualApplicationDto } from '../../src/modules/individualApplications/individualApplication.types';
 import { portalState } from '../../src/modules/domainPortal/domainPortal.state';
@@ -171,6 +173,185 @@ describe('Backend V2: School Review Service Unit Tests', () => {
       'Đã xác minh minh chứng hợp lệ'
     );
     assert.equal(resolved.status, 'RESOLVED_SATISFIED');
+  });
+
+  const createOpen = (targetDeclarationId = 'decl-1') => service.requestSupplement(mockOfficer, 'app-udn-001', {
+    criterionOrReqCode: 'academic-gpa',
+    scopeType: 'DECLARATION_ITEM',
+    targetDeclarationId,
+    requestReason: 'Yêu cầu bảng điểm',
+  });
+  const recall = (id: string) => service.resolveSupplement(mockOfficer, 'app-udn-001', id, 'CANCELLED');
+  const waiting = (id: string, declarationId = 'decl-1') => ({
+    id, declarationId, requirementId: 'academic-gpa', criterionId: 'academic', message: 'Yêu cầu bảng điểm',
+    status: 'active', staffStatus: 'waiting_student',
+  });
+
+  it('releases one of ten slots on exact recall, even when repeated or followed by a stale grade', async () => {
+    const { status } = ResolveSupplementRequestSchema.parse({ status: 'CANCELLED' });
+    const first = await createOpen();
+    for (let i = 2; i <= 10; i++) await createOpen('decl-' + i);
+    await assert.rejects(() => createOpen('decl-11'), { code: 'TOO_MANY_OPEN_SUPPLEMENTS' });
+    const resolved = await service.resolveSupplement(mockOfficer, 'app-udn-001', first.id, status);
+    assert.equal(resolved.status, 'CANCELLED');
+    assert.equal((await recall(first.id)).status, 'CANCELLED');
+    await assert.rejects(() => service.resolveSupplement(mockOfficer, 'app-udn-001', first.id, 'RESOLVED_SATISFIED'),
+      { code: 'SUPPLEMENT_NOT_OPEN' });
+    assert.equal(reviewRepo.supplementRequests.get(first.id)?.status, 'CANCELLED');
+    assert.equal(reviewRepo.auditEvents.filter(event => event.action === 'CANCEL_SCHOOL_SUPPLEMENT').length, 1);
+    assert.equal(appRepo.applications.get('app-udn-001')?.openSupplementCount, 9);
+    assert.equal((await createOpen('decl-11')).status, 'OPEN');
+  });
+
+  it('cancels only a verified legacy pair and keeps the other scope, grades and files', async () => {
+    const first = await createOpen();
+    const second = await createOpen('decl-2');
+    const legacy = waiting('sup-req-' + (first.requestedAt.getTime() + 450));
+    const sibling = waiting(second.id, 'decl-2');
+    const { staff, student } = seedSchoolSupplements([waiting(first.id), legacy, sibling]);
+    Object.assign(staff, {
+      criteriaReview: [{ criterionId: 'academic', status: 'needs_supplement' }],
+      supplementSummary: { activeStatus: 'waiting_student', latestRequest: legacy },
+      reviewedCriteriaCount: 5,
+    });
+    Object.assign(staff.workspaceState, {
+      scopeRecords: {
+        'decl:decl-1': { status: 'needs_supplement' },
+        'decl:decl-2': { status: 'needs_supplement' },
+      },
+      criterionConclusions: { ethics: { conclusion: 'pass' } },
+      evidenceRecords: { evidence: { status: 'suitable' } },
+    });
+    Object.assign(student, { pendingRevision: { criteria: ['evidence-2'] }, criteria: ['evidence'],
+      schoolPreliminaryStatus: 'SCHOOL_SUPPLEMENT_REQUESTED' });
+    const result = await recall(legacy.id);
+    assert.equal(result.id, legacy.id);
+    assert.equal(result.status, 'CANCELLED');
+    assert.equal(reviewRepo.supplementRequests.get(first.id)?.status, 'CANCELLED');
+    assert.equal(reviewRepo.supplementRequests.get(second.id)?.status, 'OPEN');
+    const saved = portalState.individualStaffRecords.find(s => s.applicationId === staff.applicationId)!;
+    assert.equal(saved.workspaceState.scopeRecords['decl:decl-1'].status, 'not_reviewed');
+    assert.equal(saved.workspaceState.scopeRecords['decl:decl-2'].status, 'needs_supplement');
+    assert.deepEqual(saved.workspaceState.criterionConclusions, { ethics: { conclusion: 'pass' } });
+    assert.deepEqual(saved.workspaceState.evidenceRecords, { evidence: { status: 'suitable' } });
+    assert.equal(saved.supplementSummary.latestRequest.id, sibling.id);
+    assert.equal(saved.criteriaReview[0].status, 'needs_supplement');
+    const submitted = portalState.studentApplications[student.applicationId];
+    assert.deepEqual(submitted.criteria, ['evidence']);
+    assert.deepEqual(submitted.pendingRevision, { criteria: ['evidence-2'] });
+    for (const copies of [submitted.supplementRequests, saved.workspaceState.supplementRequests]) {
+      assert.equal(copies[0].resolutionStatus, 'CANCELLED');
+      assert.equal(copies[1].resolutionStatus, 'CANCELLED');
+      assert.deepEqual(copies[2], sibling);
+    }
+    await recall(second.id);
+    const updated = portalState.individualStaffRecords.find(s => s.applicationId === staff.applicationId)!;
+    assert.equal(updated.supplementSummary.activeStatus, null);
+    assert.equal(updated.criteriaReview[0].status, 'not_reviewed');
+    assert.equal(updated.schoolPreliminaryStatus, 'recommended_forwarding');
+    assert.equal(updated.reviewedCriteriaCount, 5);
+    assert.equal(portalState.studentApplications[student.applicationId].status, 'under_review');
+    assert.equal(portalState.studentApplications[student.applicationId].schoolPreliminaryStatus, 'recommended_forwarding');
+  });
+
+  it('rejects ambiguous, cross-unit, declaration-only, and already answered recalls', async () => {
+    const open = await createOpen();
+    await assert.rejects(() => service.resolveSupplement(otherUnitOfficer, 'app-udn-001', open.id, 'CANCELLED'),
+      { code: 'CROSS_UNIT_FORBIDDEN' });
+    await assert.rejects(() => recall('decl-1'), { code: 'SUPPLEMENT_NOT_FOUND' });
+    const legacy = waiting('sup-req-' + open.requestedAt.getTime());
+    const { student } = seedSchoolSupplements([waiting(open.id), legacy]);
+    student.supplementRequests[1].staffStatus = 'student_returned';
+    await assert.rejects(() => recall(open.id), { code: 'SUPPLEMENT_NOT_OPEN' });
+    assert.equal(reviewRepo.supplementRequests.get(open.id)?.status, 'OPEN');
+    student.supplementRequests[1].staffStatus = 'waiting_student';
+    const second = await createOpen();
+    reviewRepo.supplementRequests.set(second.id, { ...second, requestedAt: open.requestedAt });
+    await assert.rejects(() => recall(legacy.id), { code: 'SUPPLEMENT_RECALL_AMBIGUOUS' });
+    assert.equal(reviewRepo.supplementRequests.get(open.id)?.status, 'OPEN');
+    assert.equal(reviewRepo.supplementRequests.get(second.id)?.status, 'OPEN');
+  });
+
+  it('never cancels returned or graded requests', async () => {
+    const first = await createOpen();
+    await service.respondToSupplement(studentActor, 'app-udn-001', first.id, {
+      explanationNote: 'Đã bổ sung.', attachedEvidenceIds: ['ev-1'],
+    });
+    await assert.rejects(() => recall(first.id), { code: 'SUPPLEMENT_NOT_OPEN' });
+    await service.resolveSupplement(mockOfficer, 'app-udn-001', first.id, 'RESOLVED_SATISFIED');
+    await assert.rejects(() => recall(first.id), { code: 'SUPPLEMENT_NOT_OPEN' });
+    assert.equal(reviewRepo.supplementRequests.get(first.id)?.status, 'RESOLVED_SATISFIED');
+  });
+
+  it('fails closed when an older ID for the same message and declaration cannot be linked safely', async () => {
+    const canonical = await createOpen('app__decl-1');
+    const legacy = waiting('sup-req-' + (canonical.requestedAt.getTime() + 4600));
+    seedSchoolSupplements([waiting(canonical.id), legacy]);
+    await assert.rejects(() => recall(canonical.id), { code: 'SUPPLEMENT_RECALL_AMBIGUOUS' });
+    await assert.rejects(() => recall(legacy.id), { code: 'SUPPLEMENT_RECALL_AMBIGUOUS' });
+    assert.equal(reviewRepo.supplementRequests.get(canonical.id)?.status, 'OPEN');
+  });
+
+  it('retains the returned sibling, a completed recommendation and the original recall history on retry', async () => {
+    const { student, staff } = seedSchoolSupplements([
+      waiting('old-only'),
+      { ...waiting('returned', 'decl-2'), staffStatus: 'student_returned', status: 'completed', respondedAt: 'today' },
+    ]);
+    Object.assign(staff, {
+      workflowStatus: 'supplement_requested',
+      criteriaReview: [{ criterionId: 'academic', status: 'needs_supplement' }],
+    });
+    await recall('old-only');
+    const updated = portalState.individualStaffRecords.find(s => s.applicationId === staff.applicationId)!;
+    assert.equal(updated.workflowStatus, 'supplement_returned');
+    assert.equal(updated.supplementSummary.activeStatus, 'student_returned');
+    assert.equal(updated.criteriaReview[0].status, 'supplement_returned');
+    assert.equal(portalState.studentApplications[student.applicationId].schoolPreliminaryStatus, 'recommended_forwarding');
+    await recall('old-only');
+    assert.equal(reviewRepo.auditEvents.length, 1);
+    assert.equal(portalState.individualStaffRecords.find(s => s.applicationId === staff.applicationId)?.workspaceState.historyEvents.length, 1);
+    await assert.rejects(() => recall('returned'), { code: 'SUPPLEMENT_NOT_OPEN' });
+  });
+
+  it('preserves a second canonical request for the same scope and clears a prefixed scope only after the last recall', async () => {
+    const first = await createOpen('app__decl-1');
+    const second = await createOpen('app__decl-1');
+    const { staff } = seedSchoolSupplements([waiting(first.id), waiting(second.id)]);
+    Object.assign(staff.workspaceState, {
+      scopeRecords: { 'decl:app__decl-1': { status: 'needs_supplement' } },
+    });
+    const saved = () => portalState.individualStaffRecords.find(s => s.applicationId === staff.applicationId)!;
+    await recall(first.id);
+    assert.equal(saved().workspaceState.scopeRecords['decl:app__decl-1'].status, 'needs_supplement');
+    await recall(second.id);
+    assert.equal(saved().workspaceState.scopeRecords['decl:app__decl-1'].status, 'not_reviewed');
+  });
+
+  it('rejects a lost race before changing counters or creating a student response', async () => {
+    const repo = new PrismaSchoolReviewRepository();
+    const predicates: Record<string, any>[] = [];
+    const tx = {
+      supplementRequest: {
+        updateMany: async ({ where }: { where: Record<string, unknown> }) => {
+          predicates.push(where);
+          return { count: 0 };
+        },
+      },
+    };
+    Object.assign(repo, { getPrisma: async () => ({ $transaction: (fn: Function) => fn(tx) }) });
+    await assert.rejects(() => repo.resolveSupplementRequest('matched-id', 'CANCELLED', mockOfficer.userId),
+      { code: 'SUPPLEMENT_NOT_OPEN' });
+    await assert.rejects(() => repo.createSupplementResponse({
+      supplementRequestId: 'matched-id', responderUserId: 'student', responderNameSnapshot: 'Student',
+      explanationNote: 'Đã phản hồi.', attachedEvidenceIds: [],
+    }), { code: 'SUPPLEMENT_NOT_OPEN' });
+    assert.equal(predicates.length, 2);
+    assert.deepEqual(predicates[0].responses, { none: {} });
+    for (const where of predicates) {
+      assert.equal(where.status, 'OPEN');
+      assert.equal(where.id, 'matched-id');
+      assert.equal(where.stage, 'SCHOOL');
+    }
   });
 
   it('acknowledges an already completed portal-only request without changing any sibling', async () => {

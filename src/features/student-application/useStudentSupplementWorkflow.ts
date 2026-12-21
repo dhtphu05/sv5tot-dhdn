@@ -1,11 +1,12 @@
-import { isMatchingDeclarationId, isMatchingRequirementId } from '../../components/supplement/supplementHelpers';
+import { submissionErrorMessage } from '../student-portal/studentSubmission';
+import { findSupplementRequest, isSupplementActionAllowed, isSupplementDeadlinePassed, isMatchingDeclarationId, isMatchingRequirementId } from '../../components/supplement/supplementHelpers';
 /**
  * 5TOT ĐHĐN — Student Supplement Response & Change-Tracking Feature Hook (FSD Features Layer)
  * Manages active supplement requests, change tracking (declarations/evidence added/removed),
  * supplement demo scenario switching, and student supplement submission.
  */
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   StudentApplicationData,
   ApplicationEvidence,
@@ -40,12 +41,42 @@ interface UseStudentSupplementWorkflowParams {
   setExpandedRowId: React.Dispatch<React.SetStateAction<string | null>>;
   setHighlightedRequirementId: React.Dispatch<React.SetStateAction<string | null>>;
   showToast: (msg: string, durationMs?: number) => void;
+  setSubmissionError: (message: string | null) => void;
   onSupplementBusinessResolved?: (
     updatedApp?: StudentApplicationData,
     explanationNote?: string,
     requestId?: string,
     isFullyCompleted?: boolean
-  ) => void;
+  ) => Promise<StudentApplicationData | void> | void;
+}
+
+function restoreDraftFiles(
+  app: StudentApplicationData | undefined,
+  requests: SupplementRequest[],
+  changes: Record<string, SupplementChangeRecord>
+) {
+  const drafts = new Set(app?.draftEvidenceIds);
+  if (!drafts.size || !app) return changes;
+  const result = { ...changes };
+  for (const c of app.criteria) {
+    for (const req of [...(c.requirements || []), ...(c.groups || []).flatMap(g => g.requirements || [])]) {
+      for (const decl of req.declarations || []) {
+        const files = (decl.evidenceFiles || []).filter(file => drafts.has(file.id));
+        if (!files.length) continue;
+        const target = findSupplementRequest(requests, c.id, req.id, decl.id);
+        if (!target || !isSupplementActionAllowed(target.allowedActions, 'addEvidence')) continue;
+        const existing = result[target.id];
+        const unique = new Map([...(existing?.addedEvidenceFiles || []), ...files].map(f => [f.id, f]));
+        result[target.id] = {
+          ...(existing || {
+            requestId: target.id, criterionId: c.id, requirementId: req.id, declarationId: decl.id,
+          }),
+          addedEvidenceFiles: [...unique.values()],
+        };
+      }
+    }
+  }
+  return result;
 }
 
 export function useStudentSupplementWorkflow({
@@ -60,6 +91,7 @@ export function useStudentSupplementWorkflow({
   setExpandedRowId,
   setHighlightedRequirementId,
   showToast,
+  setSubmissionError,
   onSupplementBusinessResolved,
 }: UseStudentSupplementWorkflowParams) {
   const heroSuppScenario = SUPPLEMENT_DEMO_SCENARIOS.hero_evidence_only;
@@ -82,9 +114,9 @@ export function useStudentSupplementWorkflow({
     incomingRequests
   );
   const [activeSupplementRequestId, setActiveSupplementRequestId] = useState<string | null>(
-    incomingRequests[0]?.id || null
+    incomingRequests.find((r) => r.status === 'active')?.id || null
   );
-  const [supplementChangesMap, setSupplementChangesMap] = useState<
+  const [localChanges, setSupplementChangesMap] = useState<
     Record<string, SupplementChangeRecord>
   >(
     isDemoPersona &&
@@ -94,20 +126,23 @@ export function useStudentSupplementWorkflow({
       ? heroSuppScenario.initialChanges || {}
       : {}
   );
+  const supplementChangesMap = useMemo(
+    () => restoreDraftFiles(application, supplementRequests, localChanges),
+    [application, supplementRequests, localChanges]
+  );
   const [isSupplementWindowClosed, setIsSupplementWindowClosed] = useState(false);
   const [isSupplementConfirmOpen, setIsSupplementConfirmOpen] = useState(false);
   const [isSupplementSubmitting, setIsSupplementSubmitting] = useState(false);
+  const sending = useRef(false);
 
   useEffect(() => {
-    if (
-      Array.isArray(initialData?.supplementRequests) &&
-      initialData.supplementRequests.length > 0
-    ) {
+    if (Array.isArray(initialData?.supplementRequests) &&
+      (isBackendMode() || initialData.supplementRequests.length > 0)) {
       setSupplementRequests(initialData.supplementRequests);
       setActiveSupplementRequestId((prev) =>
-        prev && initialData.supplementRequests!.some((r) => r.id === prev)
+        prev && initialData.supplementRequests!.some((r) => r.id === prev && r.status === 'active')
           ? prev
-          : initialData.supplementRequests![0]?.id || null
+          : initialData.supplementRequests!.find((r) => r.status === 'active')?.id || null
       );
     }
   }, [initialData?.supplementRequests]);
@@ -121,24 +156,34 @@ export function useStudentSupplementWorkflow({
     );
   }, [supplementRequests, activeSupplementRequestId]);
 
+  const requestForDeclaration = (reqId: string, declId: string) => {
+    if (submissionState !== 'supplement_required') return;
+    const criterion = application?.criteria.find((c) =>
+      c.requirements?.some((r) => r.id === reqId) ||
+      c.groups?.some((g) => g.requirements.some((r) => r.id === reqId))
+    );
+    if (criterion) return findSupplementRequest(supplementRequests, criterion.id, reqId, declId);
+  };
+
   const recordSupplementDeclarationEdit = (
     reqId: string,
     existingDeclId: string,
     value: string,
     detail?: string
   ) => {
-    if (submissionState !== 'supplement_required' || !activeSupplementRequest) return;
+    const request = requestForDeclaration(reqId, existingDeclId);
+    if (!request) return;
     setSupplementChangesMap((prev) => {
-      const existingRecord = prev[activeSupplementRequest.id] || {
-        requestId: activeSupplementRequest.id,
-        criterionId: activeSupplementRequest.criterionId,
+      const existingRecord = prev[request.id] || {
+        requestId: request.id,
+        criterionId: request.criterionId,
         requirementId: reqId,
         declarationId: existingDeclId,
         addedEvidenceFiles: [],
       };
       return {
         ...prev,
-        [activeSupplementRequest.id]: {
+        [request.id]: {
           ...existingRecord,
           isDeclarationEdited: true,
           editedDeclarationTitle: value,
@@ -153,11 +198,12 @@ export function useStudentSupplementWorkflow({
     declId: string,
     taggedFiles: ApplicationEvidence[]
   ) => {
-    if (submissionState !== 'supplement_required' || !activeSupplementRequest) return;
+    const request = requestForDeclaration(reqId, declId);
+    if (!request) return;
     setSupplementChangesMap((prev) => {
-      const existingRecord = prev[activeSupplementRequest.id] || {
-        requestId: activeSupplementRequest.id,
-        criterionId: activeSupplementRequest.criterionId,
+      const existingRecord = prev[request.id] || {
+        requestId: request.id,
+        criterionId: request.criterionId,
         requirementId: reqId,
         declarationId: declId,
         addedEvidenceFiles: [],
@@ -171,7 +217,7 @@ export function useStudentSupplementWorkflow({
       }));
       return {
         ...prev,
-        [activeSupplementRequest.id]: {
+        [request.id]: {
           ...existingRecord,
           addedEvidenceFiles: [...existingRecord.addedEvidenceFiles, ...newItems],
         },
@@ -179,23 +225,18 @@ export function useStudentSupplementWorkflow({
     });
   };
 
-  const recordSupplementEvidenceRemoved = (removedFileName: string) => {
-    if (
-      submissionState !== 'supplement_required' ||
-      !removedFileName ||
-      !activeSupplementRequest
-    ) {
-      return;
-    }
+  const recordSupplementEvidenceRemoved = (reqId: string, declId: string, fileId: string) => {
+    const request = requestForDeclaration(reqId, declId);
+    if (!request) return;
     setSupplementChangesMap((prev) => {
-      const rec = prev[activeSupplementRequest.id];
+      const rec = prev[request.id];
       if (!rec) return prev;
       return {
         ...prev,
-        [activeSupplementRequest.id]: {
+        [request.id]: {
           ...rec,
           addedEvidenceFiles: rec.addedEvidenceFiles.filter(
-            (f) => f.name !== removedFileName
+            (f) => f.id !== fileId
           ),
         },
       };
@@ -253,22 +294,22 @@ export function useStudentSupplementWorkflow({
   };
 
   const handleConfirmSendSupplement = async (requestId?: string, explanationNote?: string) => {
-    const targetReq =
-      (requestId && supplementRequests.find((r) => r.id === requestId)) ||
-      activeSupplementRequest;
-    if (!targetReq) return;
-    setIsSupplementSubmitting(true);
-
-    await new Promise((resolve) => setTimeout(resolve, 350));
-
-    setIsSupplementSubmitting(false);
-    setIsSupplementConfirmOpen(false);
+    if (sending.current) return;
+    const targetReq = supplementRequests.find((r) => r.id === requestId);
+    if (targetReq?.status !== 'active') {
+      setSubmissionError('Yêu cầu này không còn mở. Vui lòng tải lại hồ sơ.');
+      return;
+    }
+    if (isSupplementWindowClosed || (isBackendMode() && isSupplementDeadlinePassed(targetReq))) {
+      setSubmissionError('Đã hết hạn gửi bổ sung. Vui lòng liên hệ cán bộ để kiểm tra thời hạn.');
+      return;
+    }
 
     const changeRec = supplementChangesMap[targetReq.id];
-    const finalExplanation = explanationNote || changeRec?.explanationNote;
+    const finalExplanation = explanationNote ?? changeRec?.explanationNote;
 
-    // Update target request status to completed and store student explanation
-    const updatedRequests = supplementRequests.map((r) =>
+    // Only demo mode synthesizes a completed request. Production uses the server response.
+    const updatedRequests = isBackendMode() ? supplementRequests : supplementRequests.map((r) =>
       r.id === targetReq.id
         ? {
             ...r,
@@ -277,25 +318,7 @@ export function useStudentSupplementWorkflow({
           }
         : r
     );
-    setSupplementRequests(updatedRequests);
-
-    const remainingActive = updatedRequests.filter((r) => r.status === 'active');
-    const allCompleted = remainingActive.length === 0;
-
-    if (allCompleted) {
-      setSubmissionState('supplement_sent');
-      setActiveSupplementRequestId(null);
-    } else {
-      setSubmissionState('supplement_required');
-      const nextActive = remainingActive[0];
-      setActiveSupplementRequestId(nextActive.id);
-      setExpandedCriteria((prev) => ({
-        ...prev,
-        [nextActive.criterionId]: true,
-      }));
-      setExpandedRowId(nextActive.requirementId || null);
-      setHighlightedRequirementId(nextActive.requirementId || null);
-    }
+    const allCompleted = !updatedRequests.some((r) => r.status === 'active');
 
     const buildUpdatedApp = (prevApp: StudentApplicationData): StudentApplicationData => {
       const nextCriteria = prevApp.criteria.map((c) => {
@@ -361,22 +384,45 @@ export function useStudentSupplementWorkflow({
       };
     };
 
-    const resolvedNextApp = application ? buildUpdatedApp(application) : undefined;
-
-    // Attach newly supplemented evidence to application while preserving original files
-    setApplication((prevApp) => buildUpdatedApp(prevApp));
-
-    if (allCompleted) {
-      setActivities(SUPPLEMENT_SENT_ACTIVITIES);
+    sending.current = true;
+    setIsSupplementSubmitting(true);
+    setSubmissionError(null);
+    let confirmed: StudentApplicationData | void;
+    try {
+      const outgoing = isBackendMode() || !application ? application : buildUpdatedApp(application);
+      confirmed = await onSupplementBusinessResolved?.(outgoing, finalExplanation, targetReq.id, allCompleted);
+      if (isBackendMode() && !confirmed) throw new Error('Chưa nhận được xác nhận từ máy chủ.');
+    } catch (error) {
+      setSubmissionError(submissionErrorMessage(error));
+      return;
+    } finally {
+      sending.current = false;
+      setIsSupplementSubmitting(false);
     }
-    onSupplementBusinessResolved?.(resolvedNextApp, finalExplanation, targetReq.id, allCompleted);
 
-    if (allCompleted) {
+    setIsSupplementConfirmOpen(false);
+    const requests: SupplementRequest[] = confirmed ? confirmed.supplementRequests! : updatedRequests;
+    setSupplementRequests(requests);
+    setApplication(confirmed || buildUpdatedApp);
+    const remainingActive = requests.filter((r) => r.status === 'active');
+    if (remainingActive.length === 0) {
+      setActivities(SUPPLEMENT_SENT_ACTIVITIES);
+      setSubmissionState('supplement_sent');
+      setActiveSupplementRequestId(null);
       showToast(
         'Đã gửi toàn bộ thông tin bổ sung thành công. Hồ sơ đang chờ cán bộ xét lại.',
         4000
       );
     } else {
+      setSubmissionState('supplement_required');
+      const nextActive = remainingActive[0];
+      setActiveSupplementRequestId(nextActive.id);
+      setExpandedCriteria((prev) => ({
+        ...prev,
+        [nextActive.criterionId]: true,
+      }));
+      setExpandedRowId(nextActive.requirementId || null);
+      setHighlightedRequirementId(nextActive.requirementId || null);
       showToast(
         `Đã gửi bổ sung cho mục này. Còn ${remainingActive.length} nội dung cần bổ sung tiếp.`,
         4000

@@ -308,7 +308,7 @@ export function createApp(dependencies: AppDependencies = {}): Express {
   v2Router.use('/committee', createCommitteeRouter(committeeController, sessionService));
   v2Router.use('/copilot', createCopilotRouter());
   v2Router.use('/feedback', createFeedbackRouter(feedbackController, sessionService));
-  v2Router.use('/portal', createDomainPortalRouter({ sessionService, identityRepo, emailService }));
+  v2Router.use('/portal', createDomainPortalRouter({ sessionService, identityRepo, emailService, seasonService }));
   v2Router.use('/', createSchoolForwardingBatchRouter(schoolForwardingBatchController, sessionService));
   v2Router.use('/', createAuditAndAnalyticsRouter(auditAndAnalyticsController, sessionService));
 

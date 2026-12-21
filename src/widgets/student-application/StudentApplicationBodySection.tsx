@@ -313,6 +313,8 @@ export const StudentApplicationBodySection: React.FC<
       )}
 
       {submissionState !== 'result_published' &&
+        submissionState !== 'supplement_required' &&
+        submissionState !== 'supplement_sent' &&
         submissionState !== 'all_reviewed' && (
           <ApplicationPreSubmitSummary
             recommendationsCount={advisoriesCount}

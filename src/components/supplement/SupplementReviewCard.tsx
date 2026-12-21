@@ -3,7 +3,7 @@
  * Scoped review block appearing within the targeted declaration when responding to a supplement request.
  * Implements LEAN-3 Sections 10, 11, 12, 13:
  * - Direct Student explanation input ("Nội dung giải trình").
- * - Clear summary of newly added evidence files ("Mới bổ sung").
+ * - Clear summary of newly added evidence files ("Chưa gửi").
  * - Summary of edited declaration fields if applicable.
  * - Single direct submission action: "Gửi bổ sung".
  */
@@ -99,7 +99,7 @@ export const SupplementReviewCard: React.FC<SupplementReviewCardProps> = ({
                       <FileTypeIcon fileName={f.name} fileType={f.fileType} size="sm" />
                       <span className="truncate max-w-[200px]">{f.name}</span>
                       <span className="text-[10px] font-bold text-[#15803D] bg-[#DCFCE7] px-1 py-0.2 rounded">
-                        Mới bổ sung
+                        Chưa gửi
                       </span>
                     </span>
                   ))}
@@ -120,6 +120,7 @@ export const SupplementReviewCard: React.FC<SupplementReviewCardProps> = ({
             <textarea
               id={`supp-student-explanation-${request.id}`}
               rows={2}
+              disabled={isWindowClosed || isSubmitting}
               value={explanation}
               onChange={handleExplanationChange}
               placeholder="VD: Em đã bổ sung bảng điểm rèn luyện có xác nhận của Phòng Công tác sinh viên..."
@@ -132,11 +133,11 @@ export const SupplementReviewCard: React.FC<SupplementReviewCardProps> = ({
       {/* CTA Button: Gửi bổ sung */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-2 border-t border-[#BBF7D0]">
         <div className="text-[11px] text-[#15803D]">
-          {hasAddedFiles || isEdited || hasExplanation ? (
-            <span>Sẵn sàng gửi bổ sung đến cán bộ thẩm định.</span>
+          {isWindowClosed ? 'Yêu cầu này đã hết hạn.' : hasAddedFiles || isEdited || hasExplanation ? (
+            <span>Nội dung này chưa gửi. Hãy nhấn “Gửi bổ sung” để cán bộ nhận được.</span>
           ) : (
             <span className="italic text-[#166534]">
-              Đính kèm minh chứng mới hoặc nhập nội dung giải trình để gửi.
+              Cập nhật nội dung theo yêu cầu hoặc nhập giải trình để gửi.
             </span>
           )}
         </div>
@@ -162,7 +163,7 @@ export const SupplementReviewCard: React.FC<SupplementReviewCardProps> = ({
       {isWindowClosed && (
         <div className="text-[11.5px] text-[#991B1B] font-semibold flex items-center gap-1 bg-[#FEE2E2] px-2.5 py-1 rounded-[6px]">
           <AlertCircle size={13} />
-          <span>Thời gian nhận bổ sung hiện đã kết thúc theo lịch của đợt xét.</span>
+          <span>Vui lòng liên hệ cán bộ xét duyệt nếu cần gia hạn.</span>
         </div>
       )}
     </div>

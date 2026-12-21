@@ -14,19 +14,23 @@
 
 import { Router } from 'express';
 import type { IIdentityRepository } from '../identity/identity.repository';
-import type { SessionService } from '../sessions/session.service';
 import type { IEmailService } from '../../shared/email/email.types';
+import { createAuthMiddleware } from '../../shared/middleware/authMiddleware';
 import {
   resetDomainPortalState,
   clearDomainPortalStateForSeed,
   appendPortalAuditLog,
   type PortalAuditLogRecord,
 } from './domainPortal.state';
-import { ensurePortalStateHydratedFromNeonDb } from './domainPortal.dbSync';
+import { ensurePortalStateHydratedFromNeonDb, isNeonDbSyncEnabled } from './domainPortal.dbSync';
+import { ApiError } from '../../shared/errors/apiError';
+import { asyncHandler } from '../../shared/http/asyncHandler';
 import { registerAuthPortalRoutes } from './domainPortal.auth.routes';
 import { registerIndividualStudentPortalRoutes } from './domainPortal.individual.student.routes';
 import { registerIndividualReviewPortalRoutes } from './domainPortal.individual.review.routes';
 import { registerCollectiveAndEvidencePortalRoutes } from './domainPortal.collective.routes';
+import type { SeasonService } from '../seasons/season.service';
+import type { SessionService } from '../sessions/session.service';
 
 export {
   resetDomainPortalState,
@@ -37,6 +41,7 @@ export {
 
 export interface DomainPortalRouterDeps {
   sessionService: SessionService;
+  seasonService: SeasonService;
   identityRepo: IIdentityRepository;
   emailService?: IEmailService;
 }
@@ -44,15 +49,18 @@ export interface DomainPortalRouterDeps {
 export function createDomainPortalRouter(deps: DomainPortalRouterDeps): Router {
   const router = Router();
 
-  router.use(async (_req, _res, next) => {
-    await ensurePortalStateHydratedFromNeonDb().catch(() => {});
+  router.use(asyncHandler(async (_req, _res, next) => {
+    if (isNeonDbSyncEnabled() && !(await ensurePortalStateHydratedFromNeonDb())) {
+      throw ApiError.serviceUnavailable('Hệ thống chưa tải được dữ liệu hồ sơ. Vui lòng thử lại.', 'PORTAL_STORAGE_UNAVAILABLE');
+    }
     next();
-  });
+  }));
 
   registerAuthPortalRoutes(router, deps);
-  registerIndividualStudentPortalRoutes(router, deps);
+  const authenticate = createAuthMiddleware(deps.sessionService);
+  registerIndividualStudentPortalRoutes(router, { ...deps, authenticate });
   registerIndividualReviewPortalRoutes(router);
-  registerCollectiveAndEvidencePortalRoutes(router);
+  registerCollectiveAndEvidencePortalRoutes(router, { ...deps, authenticate });
 
   return router;
 }

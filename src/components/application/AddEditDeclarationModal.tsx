@@ -29,6 +29,7 @@ import { FileTypeIcon } from '../evidence/FileTypeIcon';
 import { DropZone } from '../forms/DropZone';
 import { Button } from '../buttons/Button';
 import { CRITERIA } from '../../tokens';
+import { useSupplementUploads } from './useSupplementUploads';
 import { saveEvidenceFile } from '../../staff/demoEvidenceStorage';
 
 export interface AddEditDeclarationModalProps {
@@ -37,6 +38,8 @@ export interface AddEditDeclarationModalProps {
   criterion: ApplicationCriterion;
   requirement: ApplicationRequirement;
   declaration?: ApplicationDeclaration | null;
+  applicationId?: string;
+  canAttachEvidence?: boolean;
   isSupplementMode?: boolean;
   simulateSaveError?: boolean;
   onSaveDeclaration: (
@@ -155,6 +158,8 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
   criterion,
   requirement,
   declaration,
+  applicationId,
+  canAttachEvidence = true,
   isSupplementMode = false,
   simulateSaveError = false,
   onSaveDeclaration,
@@ -163,6 +168,7 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
   const isEditMode = Boolean(declaration);
   const criterionToken = CRITERIA[criterion?.id || 'academic'];
   const reqId = requirement?.id || '';
+  const { pending, isSaving, save } = useSupplementUploads(isOpen, applicationId, reqId);
 
   // Single primary declaration name/content
   const [content, setContent] = useState('');
@@ -216,7 +222,7 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
           ) {
             setContent(parsed.content ?? (declaration?.value || ''));
             setAttachedFiles(
-              Array.isArray(parsed.attachedFiles)
+              !isSupplementMode && canAttachEvidence && Array.isArray(parsed.attachedFiles)
                 ? parsed.attachedFiles
                 : declaration?.evidenceFiles || []
             );
@@ -246,7 +252,7 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
     setShowLibraryPicker(false);
     setLibraryFilter('all');
     setShowDiscardConfirm(false);
-  }, [isOpen, declaration, reqId, draftStorageKey]);
+  }, [isOpen, declaration, reqId, draftStorageKey, isSupplementMode, canAttachEvidence]);
 
   // Adjust textarea height on open or content change
   useEffect(() => {
@@ -264,7 +270,7 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
     try {
       window.sessionStorage.setItem(
         draftStorageKey,
-        JSON.stringify({ content, attachedFiles })
+        JSON.stringify({ content, attachedFiles: attachedFiles.filter(f => !pending.current.has(f.id)) })
       );
     } catch {
       // ignore
@@ -280,11 +286,12 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isDirty]);
+  }, [isOpen, isDirty, isSaving]);
 
   if (!isOpen) return null;
 
   const handleAttemptClose = () => {
+    if (isSaving) return;
     if (isDirty) {
       setShowDiscardConfirm(true);
     } else {
@@ -296,7 +303,7 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
   // Add files from file picker or drop zone
   const handleUploadFiles = (files: FileList | File[]) => {
     const incoming = Array.from(files);
-    const hasDuplicate = incoming.some((f) =>
+    const hasDuplicate = !isSupplementMode && incoming.some((f) =>
       attachedFiles.some((af) => af.name.toLowerCase() === f.name.toLowerCase())
     );
     if (hasDuplicate) {
@@ -306,7 +313,7 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
     }
 
     const uniqueFiles = incoming.filter(
-      (f) => !attachedFiles.some((af) => af.name.toLowerCase() === f.name.toLowerCase())
+      (f) => isSupplementMode || !attachedFiles.some((af) => af.name.toLowerCase() === f.name.toLowerCase())
     );
 
     if (uniqueFiles.length === 0) return;
@@ -323,8 +330,9 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
         typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
           ? URL.createObjectURL(f)
           : undefined;
-      saveEvidenceFile(evId, f, f.name, ext, {
-        size: sizeStr,
+      if (isSupplementMode) pending.current.set(evId, f);
+      else saveEvidenceFile(evId, f, f.name, ext, {
+        size: sizeStr, applicationId,
         reqId,
       }).catch(() => {});
 
@@ -340,7 +348,7 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
       };
     });
 
-    syncEvidenceFilesToPersonalLibrary(newItems, {
+    if (!isSupplementMode) syncEvidenceFilesToPersonalLibrary(newItems, {
       criterionId: criterion.id,
       criterionName: criterion.name,
       title: content.trim() || requirement.title,
@@ -353,12 +361,13 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
 
   // Add or toggle file from personal library
   const handleToggleLibraryItem = (item: PersonalLibraryItem) => {
+    if (isSupplementMode) return;
     const exists = attachedFiles.some(
-      (f) => f.id === item.id || f.name.toLowerCase() === item.name.toLowerCase()
+      (f) => f.id === item.id || (!isSupplementMode && f.name.toLowerCase() === item.name.toLowerCase())
     );
     if (exists) {
       setAttachedFiles((prev) =>
-        prev.filter((f) => f.id !== item.id && f.name.toLowerCase() !== item.name.toLowerCase())
+        prev.filter((f) => f.id !== item.id && (isSupplementMode || f.name.toLowerCase() !== item.name.toLowerCase()))
       );
       setDuplicateNotice(null);
       setIsDirty(true);
@@ -416,31 +425,32 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
       requirementId: reqId,
     };
 
-    const finalEvidenceFiles = [...attachedFiles];
+    const finalEvidenceFiles = canAttachEvidence ? attachedFiles : declaration?.evidenceFiles || [];
+    setSaveError(null);
+    void save(finalEvidenceFiles, async () => {
+      if (finalEvidenceFiles.length > 0) {
+        syncEvidenceFilesToPersonalLibrary(finalEvidenceFiles, {
+          criterionId: criterion.id,
+          criterionName: criterion.name,
+          title: finalValue || requirement.title,
+        });
+      }
 
-    if (finalEvidenceFiles.length > 0) {
-      syncEvidenceFilesToPersonalLibrary(finalEvidenceFiles, {
-        criterionId: criterion.id,
-        criterionName: criterion.name,
-        title: finalValue || requirement.title,
-      });
-    }
+      await onSaveDeclaration(
+        requirement.id,
+        {
+          value: finalValue,
+          detail: undefined,
+          date: declaration?.date || new Date().toLocaleDateString('vi-VN'),
+          metadata: metadataObj,
+        },
+        finalEvidenceFiles,
+        declaration?.id
+      );
 
-    clearModalDraft();
-
-    onSaveDeclaration(
-      requirement.id,
-      {
-        value: finalValue,
-        detail: undefined,
-        date: declaration?.date || new Date().toLocaleDateString('vi-VN'),
-        metadata: metadataObj,
-      },
-      finalEvidenceFiles,
-      declaration?.id
-    );
-
-    onClose();
+      clearModalDraft();
+      onClose();
+    }, setSaveError);
   };
 
   const filteredLibrary = libraryItems.filter((item) => {
@@ -455,6 +465,7 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
 
   return (
     <div
+      inert={isSaving}
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
@@ -539,7 +550,7 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
           {saveError && (
             <div className="p-2.5 bg-[#FEF2F2] border border-[#FECACA] rounded-[8px] text-[12px] text-[#DC2626] flex items-center gap-2">
               <AlertCircle size={14} className="shrink-0" />
-              <span>{saveError}</span>
+              <span role="alert">{saveError}</span>
             </div>
           )}
 
@@ -578,7 +589,7 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
           </div>
 
           {/* INLINE EVIDENCE ATTACHMENT */}
-          <div className="pt-2 border-t border-[#E3EBF1] space-y-3">
+          {canAttachEvidence && <div className="pt-2 border-t border-[#E3EBF1] space-y-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div>
                 <h4 className="text-[13px] font-bold text-[#172A3A] flex items-center gap-1.5">
@@ -593,6 +604,9 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
                 </p>
               </div>
 
+              {isSupplementMode ? (
+                <p className="text-[12px] text-[#607483]">Khi bổ sung, hãy chọn tệp từ thiết bị.</p>
+              ) : (
               <button
                 type="button"
                 onClick={() => setShowLibraryPicker(!showLibraryPicker)}
@@ -605,6 +619,7 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
                     : `Kho cá nhân (${libraryItems.length})`}
                 </span>
               </button>
+              )}
             </div>
 
             {duplicateNotice && (
@@ -623,7 +638,7 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
             />
 
             {/* Personal Library Picker Accordion/Drawer */}
-            {showLibraryPicker && (
+            {!isSupplementMode && showLibraryPicker && (
               <div className="p-3 bg-[#F8FAFC] border border-[#DCE7EE] rounded-[10px] space-y-2.5 animate-in fade-in duration-150">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-1.5">
@@ -739,14 +754,14 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
                         </div>
                       </div>
 
-                      <button
+                      {(!isSupplementMode || !declaration?.evidenceFiles.some(f => f.id === file.id)) && <button
                         type="button"
                         onClick={() => handleRemoveAttachedFile(file.id)}
                         className="p-1 text-[#728391] hover:text-[#DC2626] rounded-[5px] hover:bg-[#FEE2E2]/60 transition-colors cursor-pointer shrink-0"
                         title="Xóa minh chứng này"
                       >
                         <Trash2 size={13} />
-                      </button>
+                      </button>}
                     </div>
                   ))}
                 </div>
@@ -756,7 +771,7 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
                 Chưa có tệp nào được tải lên.
               </div>
             )}
-          </div>
+          </div>}
         </form>
 
         {/* Sticky Action Footer */}
@@ -789,10 +804,11 @@ export const AddEditDeclarationModal: React.FC<AddEditDeclarationModalProps> = (
             type="button"
             variant="primary"
             size="md"
+            disabled={isSaving}
             onClick={handleSubmit}
             className="text-[13px] h-9 px-5 bg-[#0D78AE] hover:bg-[#0A6491] text-white font-bold shadow-2xs cursor-pointer"
           >
-            {isEditMode ? 'Lưu thay đổi' : 'Thêm kê khai'}
+            {isSaving ? 'Đang lưu…' : isEditMode ? 'Lưu thay đổi' : 'Thêm kê khai'}
           </Button>
         </div>
 

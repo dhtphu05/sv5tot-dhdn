@@ -97,6 +97,7 @@ export interface OfficerReviewWorkspaceProps {
     ) => {
       nextWorkspace: ApplicationReviewWorkspaceState;
       nextStudentApp?: StudentApplicationData;
+      savedSchoolRecord?: StaffApplicationRecord;
       nextStaffStatus?: StaffApplicationRecord['workflowStatus'];
       nextSchoolPreliminaryStatus?: SchoolPreliminaryStatus;
       nextAssignmentStatus?: 'not_started' | 'in_progress' | 'completed';
@@ -463,6 +464,7 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
   const {
     handleStartReview,
     handleUpdateScopeStatus,
+    handleRevokeSupplement,
     handleUpdateEvidenceStatus,
     handleSaveEvidenceNote,
     handleSaveInternalNote,
@@ -1031,11 +1033,7 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
             initialDraftMessage={supplementModalState.initialDraft}
             onClose={() => setSupplementModalState({ isOpen: false, scope: selectedScope })}
             onConfirmSend={handleConfirmSendSupplement}
-            onRevokeSupplement={() => {
-              handleUpdateScopeStatus(supplementModalState.scope, 'not_reviewed');
-              setSupplementModalState({ isOpen: false, scope: selectedScope });
-              showToast('Đã thu hồi yêu cầu bổ sung cho mục này.');
-            }}
+            onRevokeSupplement={effectiveCanMutate ? handleRevokeSupplement : undefined}
           />
         );
       })()}

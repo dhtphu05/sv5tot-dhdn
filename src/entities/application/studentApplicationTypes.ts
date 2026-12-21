@@ -178,6 +178,7 @@ export interface StudentApplicationData {
   criteria: ApplicationCriterion[];
   otherAchievements?: ApplicationDeclaration[];
   supplementRequests?: any[];
+  draftEvidenceIds?: string[];
   councilFeedback?: string;
   decisionCode?: string;
   awardedAt?: string;

@@ -5,6 +5,7 @@
  */
 
 import React from 'react';
+import { formatSupplementDeadline, isSupplementDeadlinePassed } from './supplementHelpers';
 import { AlertCircle, Clock, Calendar, ShieldAlert, CheckCircle2 } from 'lucide-react';
 import { SupplementRequest } from './supplementTypes';
 
@@ -19,6 +20,8 @@ export const SupplementRequestCard: React.FC<SupplementRequestCardProps> = ({
   isWindowClosed = false,
   className = '',
 }) => {
+  const deadline = formatSupplementDeadline(request);
+  const isExpired = isSupplementDeadlinePassed(request);
   const isCompleted = request.status === 'completed';
 
   if (isCompleted) {
@@ -97,16 +100,16 @@ export const SupplementRequestCard: React.FC<SupplementRequestCardProps> = ({
 
           {/* Operational deadline & notes */}
           <div className="mt-2 flex items-center gap-3 flex-wrap text-[11.5px]">
-            {request.deadline && (
+            {deadline && (
               <div
                 className={`flex items-center gap-1 font-semibold ${
-                  request.isDeadlinePassed ? 'text-[#B45309]' : 'text-[#8C3A19]'
+                  isExpired ? 'text-[#B45309]' : 'text-[#8C3A19]'
                 }`}
               >
                 <Clock size={12} className="shrink-0" />
                 <span>Hạn bổ sung:</span>
-                <strong>{request.deadline}</strong>
-                {request.isDeadlinePassed && (
+                <strong>{deadline}</strong>
+                {isExpired && (
                   <span className="text-[#991B1B] text-[10.5px] font-bold bg-[#FEE2E2] px-1.5 py-0.2 rounded">
                     Đã quá hạn
                   </span>

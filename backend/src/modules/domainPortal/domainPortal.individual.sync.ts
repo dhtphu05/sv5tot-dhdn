@@ -139,7 +139,7 @@ export function isDraftStudentAppStatus(
 export function syncStaffRecordFromStudentApplication(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   app: Record<string, any>,
-  options?: { createIfMissing?: boolean; markSubmitted?: boolean }
+  options?: { createIfMissing?: boolean; markSubmitted?: boolean; updateState?: boolean }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): Record<string, any> | null {
   const appId = app.applicationId;
@@ -251,6 +251,7 @@ export function syncStaffRecordFromStudentApplication(
     : 'pending_intake';
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { pendingRevision: _pendingRevision, ...reviewSnapshot } = app;
   const staffRec: Record<string, any> = {
     ...(existing || {
       applicationId: appId,
@@ -296,7 +297,7 @@ export function syncStaffRecordFromStudentApplication(
     criteriaReview: updatedCriteriaReview,
     totalDeclarations: totalDecl,
     totalEvidence: totalEv,
-    studentApplication: app,
+    studentApplication: reviewSnapshot,
     updatedAt: 'Vừa cập nhật',
     updatedSortKey: Date.now(),
   };
@@ -312,14 +313,13 @@ export function syncStaffRecordFromStudentApplication(
         ? existing.schoolPreliminaryStatus
         : 'pending_intake';
     staffRec.submittedAt = app.submittedAt || nowFormatted;
-    staffRec.submittedDateSortKey = new Date().toISOString();
+    staffRec.submittedDateSortKey = app.submissionRecordedAt || existing?.submittedDateSortKey || new Date().toISOString();
     staffRec.latestOperationalNote = `Sinh viên đã cập nhật và gửi hồ sơ về ${staffRec.schoolReviewUnitName}`;
   }
 
-  if (existingIdx >= 0) {
-    portalState.individualStaffRecords[existingIdx] = staffRec;
-  } else {
-    portalState.individualStaffRecords.unshift(staffRec);
+  if (options?.updateState !== false) {
+    if (existingIdx >= 0) portalState.individualStaffRecords[existingIdx] = staffRec;
+    else portalState.individualStaffRecords.unshift(staffRec);
   }
 
   return staffRec;
@@ -434,4 +434,21 @@ export function collectAddedEvidenceForScope(
     }
   }
   return { names, ids };
+}
+
+export function mergePortalSupplementRequests(
+  portal: Record<string, any>[] = [],
+  relational: Record<string, any>[]
+): Record<string, any>[] {
+  const requests = new Map(portal.map((request) => [request.id, request]));
+  for (const request of relational) {
+    const saved = requests.get(request.id);
+    const confirmedReturn = saved?.staffStatus === 'student_returned' || saved?.status === 'completed';
+    const alreadyReviewed = saved?.staffStatus === 'resumed_review' && request.staffStatus === 'student_returned';
+    const keepLifecycle = (confirmedReturn && request.status === 'active') || alreadyReviewed;
+    requests.set(request.id, keepLifecycle
+      ? { ...request, ...saved, responses: request.responses ?? saved?.responses }
+      : { ...saved, ...request });
+  }
+  return [...requests.values()];
 }

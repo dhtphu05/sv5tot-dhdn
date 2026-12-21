@@ -5,7 +5,8 @@
  * submission to School Preliminary Review, and supplement responses.
  */
 
-import { type Router, type Request, type Response } from 'express';
+import { isDeepStrictEqual } from 'node:util';
+import { type Router, type Request, type RequestHandler, type Response } from 'express';
 import type { IIdentityRepository } from '../identity/identity.repository';
 import {
   SCHOOL_UNIT_MAP,
@@ -25,8 +26,21 @@ import {
   isDraftStudentAppStatus,
   syncStaffRecordFromStudentApplication,
   collectAddedEvidenceForScope,
+  mergePortalSupplementRequests,
 } from './domainPortal.individual.sync';
 import { dbManager } from '../../shared/database/prismaClient';
+import { ApiError } from '../../shared/errors/apiError';
+import { asyncHandler } from '../../shared/http/asyncHandler';
+import type { SeasonService } from '../seasons/season.service';
+import { mergeSupplementApplication } from './domainPortal.supplementMerge';
+import { mergeSavedSchoolSupplementRequests } from './domainPortal.schoolSupplementSync';
+import { deadlineFields, isWaiting, requestAliases, selectSupplement } from './domainPortal.supplementTarget';
+import { isNeonDbSyncEnabled, persistPortalSubmission } from './domainPortal.dbSync';
+import {
+  assertPortalSubmissionOpen,
+  portalSubmissionHandler,
+  requirePortalApplicant,
+} from './domainPortal.submission';
 
 import type { IEmailService } from '../../shared/email/email.types';
 import { getEmailService } from '../../shared/email';
@@ -35,14 +49,138 @@ import { logger } from '../../shared/logging/logger';
 export interface IndividualStudentRouteDeps {
   identityRepo: IIdentityRepository;
   emailService?: IEmailService;
+  seasonService: SeasonService;
+  authenticate: RequestHandler;
+}
+
+function draftEvidenceIds(application: Record<string, any>): string[] {
+  const ids = (app: Record<string, any>) => new Set<string>(
+    (app.criteria || []).flatMap((c: Record<string, any>) => collectCriterionDeclarations(c)
+      .flatMap(d => (d.evidenceFiles || []).map((file: Record<string, any>) => file.id)))
+  );
+  if (!application.pendingRevision) return [];
+  const submitted = ids(application);
+  return [...ids(application.pendingRevision)].filter(id => !submitted.has(id));
+}
+
+function studentWorkingCopy(application: Record<string, any>): Record<string, any> {
+  const { pendingRevision, ...submitted } = application;
+  return pendingRevision ? { ...submitted, ...pendingRevision } : submitted;
+}
+
+async function saveStudentDeclarations(
+  original: Record<string, any> | undefined,
+  working: Record<string, any>
+): Promise<void> {
+  const alreadySubmitted = original && !isDraftStudentAppStatus(original.status, original.schoolPreliminaryStatus);
+  const stored = alreadySubmitted
+    ? {
+        ...original,
+        pendingRevision: { criteria: working.criteria, otherAchievements: working.otherAchievements },
+      }
+    : working;
+  const key = working.applicationId;
+  const publish = () => {
+    portalState.studentApplications[key] = stored;
+    if (!alreadySubmitted) syncStaffRecordFromStudentApplication(stored, { createIfMissing: false });
+  };
+  if (isNeonDbSyncEnabled()) {
+    await persistPortalSubmission([{ collection: 'student_application', key, payload: stored }], publish);
+  } else {
+    publish();
+  }
+  savePortalStateToDisk();
+}
+
+function relationalSupplementRequests(app: Record<string, any>, dbSups: Record<string, any>[]) {
+  return dbSups.map(s => {
+    const normCode = (s.criterionOrReqCode || '').toLowerCase();
+    let cId = 'ethics';
+    let cNum = 1;
+    let cName = 'Đạo đức tốt';
+    if (normCode.includes('academic') || normCode.startsWith('tc2') || normCode.includes('tc02')) {
+      cId = 'academic'; cNum = 2; cName = 'Học tập tốt';
+    } else if (normCode.includes('physical') || normCode.startsWith('tc3') || normCode.includes('tc03')) {
+      cId = 'physical'; cNum = 3; cName = 'Thể lực tốt';
+    } else if (normCode.includes('volunteer') || normCode.startsWith('tc4') || normCode.includes('tc04')) {
+      cId = 'volunteer'; cNum = 4; cName = 'Tình nguyện tốt';
+    } else if (normCode.includes('integration') || normCode.startsWith('tc5') || normCode.includes('tc05')) {
+      cId = 'integration'; cNum = 5; cName = 'Hội nhập tốt';
+    }
+    let cleanDeclId = s.targetDeclarationId || undefined;
+    if (cleanDeclId && cleanDeclId.includes('__')) {
+      cleanDeclId = cleanDeclId.split('__').slice(1).join('__');
+    }
+
+    let reqId = s.criterionOrReqCode;
+    let reqTitle = cName;
+    if (cleanDeclId && Array.isArray(app.criteria)) {
+      for (const c of app.criteria) {
+        const reqs = Array.isArray(c.groups) && c.groups.length > 0 ? c.groups.flatMap((g: any) => g.requirements || []) : c.requirements || [];
+        for (const r of reqs) {
+          if (r.declarations?.some((d: any) => d.id === cleanDeclId || d.id === s.targetDeclarationId)) {
+            reqId = r.id;
+            reqTitle = r.title || cName;
+            break;
+          }
+        }
+      }
+    }
+
+    const rawReqAction = s.requiredAction || '';
+    const rawActions = [rawReqAction, ...(Array.isArray((s as any).allowedActions) ? (s as any).allowedActions : [])].filter(Boolean);
+    const normAllowedActions = Array.from(new Set(rawActions.flatMap((a: string) => {
+      const lower = a.toLowerCase();
+      const acts: string[] = [a];
+      if (lower.includes('minh chứng') || lower === 'addevidence') acts.push('addEvidence', 'replaceEvidence', 'confirmEvidence');
+      if (lower.includes('kê khai') || lower.includes('chỉnh sửa') || lower === 'editdeclaration') acts.push('editDeclaration');
+      if (lower.includes('thêm') || lower === 'adddeclaration') acts.push('addDeclaration');
+      return acts;
+    })));
+    if (normAllowedActions.length === 0) {
+      normAllowedActions.push('addEvidence', 'editDeclaration');
+    }
+
+    const isReqActive = s.status === 'OPEN';
+    const isResubmitted = s.status === 'RESUBMITTED';
+    const reqStatus = isReqActive ? 'active' : 'completed';
+    const staffStatus = isReqActive ? 'waiting_student' : isResubmitted ? 'student_returned' : 'closed';
+
+    return {
+      id: s.id,
+      criterionId: cId,
+      criterionName: cName,
+      criterionNumber: cNum,
+      requirementId: reqId,
+      requirementTitle: reqTitle,
+      declarationId: cleanDeclId,
+      declarationTitle: s.declarationTitle || undefined,
+      scopeLevel: cleanDeclId ? 'declaration' : 'criterion',
+      message: s.requestReason,
+      requestedAt: s.requestedAt ? new Date(s.requestedAt).toLocaleDateString('vi-VN') : '',
+      ...deadlineFields(s.deadlineAt),
+      originatingReviewStage: s.stage,
+      allowedActions: normAllowedActions,
+      status: reqStatus,
+      ...(s.status === 'CANCELLED' && { resolutionStatus: 'CANCELLED' }),
+      staffStatus,
+      responses: s.responses || [],
+    };
+  });
+}
+
+function studentRequestsForDisplay(rows: Record<string, any>[], sources: Record<string, any>[]) {
+  const aliases = requestAliases(rows, sources);
+  return rows.filter(r => !aliases.has(r.id) || !isWaiting(r));
 }
 
 export function registerIndividualStudentPortalRoutes(
   router: Router,
   deps: IndividualStudentRouteDeps
 ): void {
-  router.get('/individual/applications/:id/student-view', async (req: Request, res: Response): Promise<void> => {
-    const app = portalState.studentApplications[req.params.id];
+  router.get('/individual/applications/:id/student-view', asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    const saved = portalState.studentApplications[req.params.id];
+    const app: Record<string, any> = saved && { ...saved, student: { ...saved.student } };
     if (!app) {
       res.status(404).json({
         success: false,
@@ -108,95 +246,30 @@ export function registerIndividualStudentPortalRoutes(
         });
 
         if (Array.isArray(dbSups) && dbSups.length > 0) {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const activeSups = dbSups.filter((s: any) => s.status === 'OPEN');
-          if (activeSups.length > 0) {
+          app.supplementRequests = studentRequestsForDisplay(
+            mergePortalSupplementRequests(app.supplementRequests, relationalSupplementRequests(app, dbSups)), dbSups
+          );
+          if (app.supplementRequests.some((request: Record<string, any>) => request.status === 'active')) {
             app.status = 'supplement_required';
             app.schoolPreliminaryStatus = 'SCHOOL_SUPPLEMENT_REQUESTED';
           }
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          app.supplementRequests = dbSups.map((s: any) => {
-            const normCode = (s.criterionOrReqCode || '').toLowerCase();
-            let cId = 'ethics';
-            let cNum = 1;
-            let cName = 'Đạo đức tốt';
-            if (normCode.includes('academic') || normCode.startsWith('tc2') || normCode.includes('tc02')) {
-              cId = 'academic'; cNum = 2; cName = 'Học tập tốt';
-            } else if (normCode.includes('physical') || normCode.startsWith('tc3') || normCode.includes('tc03')) {
-              cId = 'physical'; cNum = 3; cName = 'Thể lực tốt';
-            } else if (normCode.includes('volunteer') || normCode.startsWith('tc4') || normCode.includes('tc04')) {
-              cId = 'volunteer'; cNum = 4; cName = 'Tình nguyện tốt';
-            } else if (normCode.includes('integration') || normCode.startsWith('tc5') || normCode.includes('tc05')) {
-              cId = 'integration'; cNum = 5; cName = 'Hội nhập tốt';
-            }
-            let cleanDeclId = s.targetDeclarationId || undefined;
-            if (cleanDeclId && cleanDeclId.includes('__')) {
-              cleanDeclId = cleanDeclId.split('__').slice(1).join('__');
-            }
-
-            let reqId = s.criterionOrReqCode;
-            let reqTitle = cName;
-            if (cleanDeclId && Array.isArray(app.criteria)) {
-              for (const c of app.criteria) {
-                const reqs = Array.isArray(c.groups) && c.groups.length > 0 ? c.groups.flatMap((g: any) => g.requirements || []) : c.requirements || [];
-                for (const r of reqs) {
-                  if (r.declarations?.some((d: any) => d.id === cleanDeclId || d.id === s.targetDeclarationId)) {
-                    reqId = r.id;
-                    reqTitle = r.title || cName;
-                    break;
-                  }
-                }
-              }
-            }
-
-            const rawReqAction = s.requiredAction || '';
-            const rawActions = [rawReqAction, ...(Array.isArray((s as any).allowedActions) ? (s as any).allowedActions : [])].filter(Boolean);
-            const normAllowedActions = Array.from(new Set(rawActions.flatMap((a: string) => {
-              const lower = a.toLowerCase();
-              const acts: string[] = [a];
-              if (lower.includes('minh chứng') || lower === 'addevidence') acts.push('addEvidence', 'replaceEvidence', 'confirmEvidence');
-              if (lower.includes('kê khai') || lower.includes('chỉnh sửa') || lower === 'editdeclaration') acts.push('editDeclaration');
-              if (lower.includes('thêm') || lower === 'adddeclaration') acts.push('addDeclaration');
-              return acts;
-            })));
-            if (normAllowedActions.length === 0) {
-              normAllowedActions.push('addEvidence', 'editDeclaration');
-            }
-
-            const isReqActive = s.status === 'OPEN';
-            const isResubmitted = s.status === 'RESUBMITTED';
-            const reqStatus = isReqActive ? 'active' : 'completed';
-            const staffStatus = isReqActive ? 'waiting_student' : isResubmitted ? 'student_returned' : 'closed';
-
-            return {
-              id: s.id,
-              criterionId: cId,
-              criterionName: cName,
-              criterionNumber: cNum,
-              requirementId: reqId,
-              requirementTitle: reqTitle,
-              declarationId: cleanDeclId,
-              declarationTitle: s.declarationTitle || undefined,
-              scopeLevel: cleanDeclId ? 'declaration' : 'criterion',
-              message: s.requestReason,
-              requestedAt: s.requestedAt ? new Date(s.requestedAt).toLocaleDateString('vi-VN') : '',
-              deadline: s.deadlineAt ? new Date(s.deadlineAt).toLocaleDateString('vi-VN') : '',
-              allowedActions: normAllowedActions,
-              status: reqStatus,
-              staffStatus,
-              responses: s.responses || [],
-            };
-          });
         }
       }
     } catch {
       // Ignore if offline
     }
 
-    res.status(200).json({ success: true, data: app });
-  });
+    const token = req.headers.authorization?.replace(/^Bearer /, '');
+    const session = token ? portalState.sessions.get(token) : undefined;
+    const ownsApplication = session?.user.role === 'STUDENT' &&
+      (session.user.id === app.applicantUserId ||
+        session.user.email.toLowerCase() === String(app.student?.email || app.applicantProfileSnapshot?.email || '').toLowerCase());
+    const { pendingRevision, ...submitted } = app;
+    res.status(200).json({ success: true, data: ownsApplication && pendingRevision
+      ? { ...submitted, ...pendingRevision, draftEvidenceIds: draftEvidenceIds(app) } : submitted });
+  }));
 
-  router.put('/individual/applications/:id/student-view', async (req: Request, res: Response): Promise<void> => {
+  router.put('/individual/applications/:id/student-view', deps.authenticate, portalSubmissionHandler('INDIVIDUAL', async (req, res) => {
     const { id } = req.params;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const incoming = (req.body?.application || req.body || {}) as Record<string, any>;
@@ -231,7 +304,11 @@ export function registerIndividualStudentPortalRoutes(
         );
       }, 0) + (Array.isArray(otherList) ? otherList.length : 0);
 
-    const existing = portalState.studentApplications[id] || {};
+    const stored = portalState.studentApplications[id];
+    const existing = stored ? studentWorkingCopy(stored) : {};
+    requirePortalApplicant(req, 'STUDENT',
+      existing.student?.email || existing.applicantProfileSnapshot?.email || incoming.student?.email,
+      existing.applicantUserId);
     const existingDecls = countCriteriaDecls(existing.criteria, existing.otherAchievements);
     const incomingDecls = countCriteriaDecls(incoming.criteria, incoming.otherAchievements);
 
@@ -268,11 +345,8 @@ export function registerIndividualStudentPortalRoutes(
       incoming.applicantProfileSnapshot
     );
 
-    const resolvedStatus = shouldPreserveSubmittedStatus
-      ? existing.status
-      : incomingIsDraft && !existingIsSubmitted
-      ? 'draft'
-      : incoming.status || existing.status || 'draft';
+    // A draft save must not create or roll back a submission.
+    const resolvedStatus = existingIsSubmitted ? existing.status : 'draft';
 
     const resolvedSchoolPrelim = shouldPreserveSubmittedStatus
       ? existing.schoolPreliminaryStatus
@@ -334,24 +408,13 @@ export function registerIndividualStudentPortalRoutes(
     if (!merged.schoolReviewUnitName) merged.schoolReviewUnitName = mapped.unitName;
     if (!merged.trainingInstitutionName) merged.trainingInstitutionName = mapped.instName;
 
-    portalState.studentApplications[id] = merged;
-    syncStudentProfileInPortalState(
-      mergedSnapshot,
-      {
-        studentCode,
-        email: studentEmail,
-      },
-      { skipSaveIfUnchanged: true }
-    );
-    syncStaffRecordFromStudentApplication(merged, {
-      createIfMissing: true,
-    });
-    savePortalStateToDisk();
+    await saveStudentDeclarations(stored, merged);
+    syncStudentProfileInPortalState(mergedSnapshot, { studentCode, email: studentEmail }, { skipSaveIfUnchanged: true });
 
     res.status(200).json({ success: true, data: merged });
-  });
+  }));
 
-  router.post('/individual/applications', async (req: Request, res: Response): Promise<void> => {
+  router.post('/individual/applications', deps.authenticate, asyncHandler(async (req: Request, res: Response) => {
     const {
       studentFullName,
       studentCode,
@@ -388,8 +451,20 @@ export function registerIndividualStudentPortalRoutes(
       instName: institutionName || 'Trường Đại học Bách khoa – ĐHĐN',
     };
 
-    const appId = `APP-2026-DN-${studentCode}`;
+    const actor = requirePortalApplicant(req, 'STUDENT', email);
+    const user = await deps.identityRepo.findById(actor.userId).catch(() => null);
+    if (user?.studentCode && user.studentCode.toUpperCase() !== String(studentCode).trim().toUpperCase()) {
+      throw ApiError.forbidden('Mã sinh viên không khớp tài khoản đang đăng nhập.');
+    }
+    const season = await deps.seasonService.getActiveSeason();
+    const awardYear = season.code.split('-')[1];
+    const appId = `APP-${awardYear}-DN-${studentCode}`;
     const existingApp = portalState.studentApplications[appId];
+    if (existingApp) {
+      requirePortalApplicant(req, 'STUDENT', existingApp.student?.email, existingApp.applicantUserId);
+      res.status(201).json({ success: true, data: studentWorkingCopy(existingApp) });
+      return;
+    }
     const portalSaved = resolveSavedStudentProfileFromPortalState({
       studentCode: String(studentCode),
       email: email ? String(email) : undefined,
@@ -422,56 +497,43 @@ export function registerIndividualStudentPortalRoutes(
       unionPosition: unionPosition || '',
       politicalStatus: politicalStatus || '',
       phoneNumber: phoneNumber || '',
-      email: email || `${studentCode}@sv.udn.vn`,
+      email: actor.email,
     };
 
     const resolvedSnapshot = mergeStudentProfileObjects(
-      mergeStudentProfileObjects(
-        mergeStudentProfileObjects(existingApp?.applicantProfileSnapshot, portalSaved),
-        dbProfile
-      ),
+      mergeStudentProfileObjects(portalSaved, dbProfile),
       mergeStudentProfileObjects(explicitFieldsSnapshot, applicantProfileSnapshot)
-    );
-
-    const isExistingDraft = isDraftStudentAppStatus(
-      existingApp?.status,
-      existingApp?.schoolPreliminaryStatus
     );
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const created: Record<string, any> = {
       applicationId: appId,
-      season: 'Năm học 2025–2026',
+      applicantUserId: actor.userId,
+      seasonId: season.id,
+      season: season.name,
       level: 'Cấp Đại học Đà Nẵng',
-      status: isExistingDraft ? 'draft' : existingApp?.status || 'draft',
-      reviewStage: existingApp?.reviewStage || 'SCHOOL',
+      status: 'draft',
+      reviewStage: 'SCHOOL',
       trainingInstitutionName: resolvedSnapshot.institutionName || institutionName || mapped.instName,
       schoolReviewUnitId: mapped.unitId,
       schoolReviewUnitName: mapped.unitName,
-      schoolPreliminaryStatus: isExistingDraft
-        ? 'school_not_submitted'
-        : existingApp?.schoolPreliminaryStatus || 'school_not_submitted',
+      schoolPreliminaryStatus: 'school_not_submitted',
       applicantProfileSnapshot: resolvedSnapshot,
       student: {
         fullName: resolvedSnapshot.fullName || studentFullName,
         studentId: studentCode,
         university: resolvedSnapshot.institutionName || institutionName || mapped.instName,
-        faculty: faculty || existingApp?.student?.faculty || 'Khoa Đào tạo',
-        class: resolvedSnapshot.className || className || existingApp?.student?.class || '',
-        email: resolvedSnapshot.email || email || `${studentCode}@sv.udn.vn`,
-        academicYear: 'Năm học 2025–2026',
+        faculty: faculty || 'Khoa Đào tạo',
+        class: resolvedSnapshot.className || className || '',
+        email: actor.email,
+        academicYear: season.name,
       },
-      criteria:
-        Array.isArray(existingApp?.criteria) && existingApp.criteria.length > 0
-          ? existingApp.criteria
-          : createDefaultCriteriaList(),
-      otherAchievements: Array.isArray(existingApp?.otherAchievements)
-        ? existingApp.otherAchievements
-        : [],
-      supplementRequests: existingApp?.supplementRequests || [],
+      criteria: createDefaultCriteriaList(),
+      otherAchievements: [],
+      supplementRequests: [],
     };
 
-    portalState.studentApplications[appId] = created;
+    await saveStudentDeclarations(undefined, created);
     syncStudentProfileInPortalState(resolvedSnapshot, {
       studentCode: String(studentCode),
       email: created.student.email,
@@ -492,9 +554,9 @@ export function registerIndividualStudentPortalRoutes(
     });
 
     res.status(201).json({ success: true, data: created });
-  });
+  }));
 
-  router.put('/individual/applications/:id/declarations', (req: Request, res: Response): void => {
+  router.put('/individual/applications/:id/declarations', deps.authenticate, portalSubmissionHandler('INDIVIDUAL', async (req, res) => {
     const { id } = req.params;
     const { criterionId, requirementId, declaration } = (req.body || {}) as {
       criterionId?: string;
@@ -519,8 +581,10 @@ export function registerIndividualStudentPortalRoutes(
       studentCode: inferredStudentCode,
       email: actor.email || undefined,
     });
+    const original = portalState.studentApplications[id];
+    requirePortalApplicant(req, 'STUDENT', original?.student?.email || original?.applicantProfileSnapshot?.email, original?.applicantUserId);
     const app =
-      portalState.studentApplications[id] || {
+      original ? structuredClone(studentWorkingCopy(original)) : {
         applicationId: id,
         season: 'Năm học 2025–2026',
         level: 'Cấp Đại học Đà Nẵng',
@@ -649,9 +713,7 @@ export function registerIndividualStudentPortalRoutes(
       }
     }
 
-    portalState.studentApplications[id] = app;
-    syncStaffRecordFromStudentApplication(app, { createIfMissing: false });
-    savePortalStateToDisk();
+    await saveStudentDeclarations(original, app);
 
     appendPortalAuditLog({
       track: 'INDIVIDUAL',
@@ -663,15 +725,15 @@ export function registerIndividualStudentPortalRoutes(
       details: `Lưu kê khai tiêu chí ${criterionId} (${requirementId}): ${declaration.title || ''}`,
     });
 
-    res.status(200).json({ success: true, data: app });
-  });
+    res.status(200).json({ success: true, data: { ...app, draftEvidenceIds: draftEvidenceIds(portalState.studentApplications[id]) } });
+  }));
 
-  router.delete('/individual/applications/:id/declarations/:declarationId', (req: Request, res: Response): void => {
+  router.delete('/individual/applications/:id/declarations/:declarationId', deps.authenticate, portalSubmissionHandler('INDIVIDUAL', async (req, res) => {
     const { id, declarationId } = req.params;
     const { requirementId } = (req.body || {}) as { requirementId?: string };
 
-    const app = portalState.studentApplications[id];
-    if (!app) {
+    const original = portalState.studentApplications[id];
+    if (!original) {
       res.status(404).json({
         success: false,
         errorCode: 'APPLICATION_NOT_FOUND',
@@ -680,6 +742,8 @@ export function registerIndividualStudentPortalRoutes(
       return;
     }
 
+    requirePortalApplicant(req, 'STUDENT', original.student?.email || original.applicantProfileSnapshot?.email, original.applicantUserId);
+    const app = structuredClone(studentWorkingCopy(original));
     if (Array.isArray(app.otherAchievements)) {
       app.otherAchievements = app.otherAchievements.filter(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -731,8 +795,7 @@ export function registerIndividualStudentPortalRoutes(
       }
     }
 
-    syncStaffRecordFromStudentApplication(app, { createIfMissing: false });
-    savePortalStateToDisk();
+    await saveStudentDeclarations(original, app);
 
     const actor = resolveSessionActor(req);
     appendPortalAuditLog({
@@ -745,72 +808,51 @@ export function registerIndividualStudentPortalRoutes(
       details: `Xóa kê khai ${declarationId} (${requirementId || 'all'})`,
     });
 
-    res.status(200).json({ success: true, data: app });
-  });
+    res.status(200).json({ success: true, data: { ...app, draftEvidenceIds: draftEvidenceIds(portalState.studentApplications[id]) } });
+  }));
 
-  router.post('/individual/applications/:id/submit', async (req: Request, res: Response): Promise<void> => {
+  router.post('/individual/applications/:id/submit', deps.authenticate, portalSubmissionHandler('INDIVIDUAL', async (req, res) => {
     const { id } = req.params;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const incomingApp = (req.body?.application || undefined) as Record<string, any> | undefined;
-    const baseApp =
-      portalState.studentApplications[id] ||
-      incomingApp || {
-        applicationId: id,
-        status: 'under_review',
-        reviewStage: 'SCHOOL',
-        criteria: createDefaultCriteriaList(),
-        otherAchievements: [],
-        supplementRequests: [],
-      };
-    const preservedOtherAchievements =
-      Array.isArray(incomingApp?.otherAchievements) && incomingApp.otherAchievements.length > 0
-        ? incomingApp.otherAchievements
-        : Array.isArray(baseApp.otherAchievements)
-        ? baseApp.otherAchievements
-        : [];
-    const baseTotalCritDecls = Array.isArray(baseApp.criteria)
-      ? baseApp.criteria.reduce(
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (sum: number, c: Record<string, any>) => sum + collectCriterionDeclarations(c).length,
-          0
-        )
-      : 0;
-    const incomingTotalCritDecls = Array.isArray(incomingApp?.criteria)
-      ? incomingApp.criteria.reduce(
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (sum: number, c: Record<string, any>) => sum + collectCriterionDeclarations(c).length,
-          0
-        )
-      : 0;
-    const preservedCriteria =
-      incomingTotalCritDecls === 0 && baseTotalCritDecls > 0
-        ? baseApp.criteria
-        : incomingApp?.criteria || baseApp.criteria;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const app: Record<string, any> = incomingApp
-      ? {
-          ...baseApp,
-          ...incomingApp,
-          criteria: preservedCriteria,
-          otherAchievements: preservedOtherAchievements,
-          applicationId: id,
-        }
-      : {
-          ...baseApp,
-          otherAchievements: preservedOtherAchievements,
-          applicationId: id,
-        };
+    const incoming = req.body?.application;
+    const baseApp = portalState.studentApplications[id];
+    if (!baseApp && (!incoming?.student?.studentId || !Array.isArray(incoming.criteria))) {
+      throw ApiError.notFound('hồ sơ cá nhân', 'APPLICATION_NOT_FOUND');
+    }
+    const contact = baseApp || incoming;
+    const studentEmail = String(contact.student?.email || contact.applicantProfileSnapshot?.email || '').trim();
+    const actor = requirePortalApplicant(req, 'STUDENT', studentEmail, contact.applicantUserId);
+    if (!studentEmail && !contact.applicantUserId) {
+      throw ApiError.forbidden('Không xác định được chủ hồ sơ.');
+    }
+    const key = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.slice(0, 128) : '';
+    if (key && baseApp?.lastSubmissionKey === key) {
+      res.status(200).json({ success: true, data: baseApp });
+      return;
+    }
+    if (baseApp?.supplementRequests?.some(isWaiting)) {
+      throw ApiError.conflict('Vui lòng dùng Gửi bổ sung cho mục đang được yêu cầu.', 'SUBMISSION_STATE_CHANGED');
+    }
+    if (baseApp?.status && !isDraftStudentAppStatus(baseApp.status, baseApp.schoolPreliminaryStatus) &&
+        !['under_review', 'submitted'].includes(baseApp.status)) {
+      throw ApiError.conflict('Trạng thái hiện tại của hồ sơ không cho phép nộp lại.', 'SUBMISSION_STATE_CHANGED');
+    }
 
-    const actor = resolveSessionActor(req);
-    const studentCode = String(
-      app.student?.studentId || app.student?.studentCode || id.replace(/^APP-\d{4}-DN-/, '')
-    ).trim();
-    const studentEmail = String(
-      app.student?.email || app.applicantProfileSnapshot?.email || actor.email || ''
-    ).trim();
+    const season = await assertPortalSubmissionOpen(deps.seasonService, 'INDIVIDUAL', baseApp?.seasonId || (baseApp && !isDraftStudentAppStatus(baseApp.status, baseApp.schoolPreliminaryStatus) ? baseApp.season : undefined));
+    const studentCode = String(contact.student?.studentId || contact.student?.studentCode || '').trim();
+    const app: Record<string, any> = {
+      ...studentWorkingCopy(contact),
+      applicationId: id,
+      applicantUserId: actor.userId,
+      seasonId: season.id,
+      season: season.name,
+      student: { ...contact.student },
+      criteria: Array.isArray(incoming?.criteria) ? incoming.criteria : contact.pendingRevision?.criteria || contact.criteria || [],
+      otherAchievements: Array.isArray(incoming?.otherAchievements) ? incoming.otherAchievements : contact.pendingRevision?.otherAchievements || contact.otherAchievements || [],
+      ...(incoming?.applicantProfileSnapshot ? { applicantProfileSnapshot: incoming.applicantProfileSnapshot } : {}),
+    };
 
     const portalSaved = resolveSavedStudentProfileFromPortalState({
-      userId: actor.authenticated ? actor.id : undefined,
+      userId: actor.userId,
       studentCode,
       email: studentEmail,
     });
@@ -818,7 +860,7 @@ export function registerIndividualStudentPortalRoutes(
     let dbProfile: Record<string, any> | null = null;
     try {
       const dbUser =
-        (actor.authenticated ? await deps.identityRepo.findById(actor.id).catch(() => null) : null) ||
+        await deps.identityRepo.findById(actor.userId).catch(() => null) ||
         (studentCode ? await deps.identityRepo.findByStudentCode(studentCode).catch(() => null) : null) ||
         (studentEmail ? await deps.identityRepo.findByEmail(studentEmail).catch(() => null) : null);
       if (dbUser) {
@@ -851,36 +893,48 @@ export function registerIndividualStudentPortalRoutes(
 
     const mapped = resolveSchoolMappingForApp(app);
     const existingPrelimStatus =
-      baseApp.schoolPreliminaryStatus &&
+      baseApp?.schoolPreliminaryStatus &&
       baseApp.schoolPreliminaryStatus !== 'school_not_submitted'
         ? baseApp.schoolPreliminaryStatus
         : 'pending_intake';
     app.applicationId = id;
     app.status = 'under_review';
     app.reviewStage =
-      baseApp.reviewStage && baseApp.reviewStage !== 'SCHOOL'
+      baseApp?.reviewStage && baseApp.reviewStage !== 'SCHOOL'
         ? baseApp.reviewStage
         : 'SCHOOL';
     app.schoolPreliminaryStatus = existingPrelimStatus;
     app.schoolReviewUnitId = app.schoolReviewUnitId || mapped.unitId;
     app.schoolReviewUnitName = app.schoolReviewUnitName || mapped.unitName;
     app.trainingInstitutionName = app.trainingInstitutionName || mapped.instName;
-    app.submittedAt = new Date().toLocaleDateString('vi-VN');
-    portalState.studentApplications[id] = app;
-
-    syncStaffRecordFromStudentApplication(app, {
+    const now = new Date();
+    const firstSubmission = !baseApp?.submittedAt || isDraftStudentAppStatus(baseApp.status, baseApp.schoolPreliminaryStatus);
+    app.submittedAt = firstSubmission ? now.toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : baseApp.submittedAt;
+    app.submissionRecordedAt = baseApp?.submissionRecordedAt || (firstSubmission ? now.toISOString() : undefined);
+    app.lastSubmissionKey = key || undefined;
+    const staffRecord = syncStaffRecordFromStudentApplication(app, {
       createIfMissing: true,
       markSubmitted: true,
+      updateState: false,
     });
-    savePortalStateToDisk();
+    if (!staffRecord) throw ApiError.notFound('hồ sơ cá nhân', 'APPLICATION_NOT_FOUND');
+    await persistPortalSubmission([
+      { collection: 'student_application', key: id, payload: app },
+      { collection: 'staff_record', key: id, payload: staffRecord },
+    ], () => {
+      portalState.studentApplications[id] = app;
+      const index = portalState.individualStaffRecords.findIndex((candidate) => candidate.applicationId === id);
+      if (index < 0) portalState.individualStaffRecords.unshift(staffRecord);
+      else portalState.individualStaffRecords[index] = staffRecord;
+    });
 
     appendPortalAuditLog({
       track: 'INDIVIDUAL',
       applicationId: id,
       action: 'SUBMIT_TO_SCHOOL_REVIEW',
-      actorId: actor.id,
-      actorName: actor.name,
-      actorRole: actor.role,
+      actorId: actor.userId,
+      actorName: actor.fullName,
+      actorRole: actor.activeRole,
       details: `Sinh viên nộp hồ sơ về Đơn vị xét sơ tuyển (${app.schoolReviewUnitName || 'Trường Đại học Bách khoa – ĐHĐN'})`,
     });
     const emailSvc = deps.emailService || getEmailService();
@@ -888,7 +942,7 @@ export function registerIndividualStudentPortalRoutes(
       app.student?.email || app.applicantProfileSnapshot?.email || actor.email || ''
     ).trim();
     const studentFullName = String(
-      app.student?.fullName || app.applicantProfileSnapshot?.fullName || actor.name || 'Sinh viên'
+      app.student?.fullName || app.applicantProfileSnapshot?.fullName || actor.fullName || 'Sinh viên'
     ).trim();
 
     if (emailSvc && typeof emailSvc.sendSubmissionConfirmationEmail === 'function' && finalStudentEmail && finalStudentEmail.includes('@')) {
@@ -921,9 +975,9 @@ export function registerIndividualStudentPortalRoutes(
       schoolReviewUnitName: app.schoolReviewUnitName || 'Trường Đại học Bách khoa – ĐHĐN',
       data: app,
     });
-  });
+  }));
 
-  router.post('/individual/applications/:id/supplement', (req: Request, res: Response): void => {
+  router.post('/individual/applications/:id/supplement', deps.authenticate, portalSubmissionHandler('INDIVIDUAL', async (req, res) => {
     const { id } = req.params;
     const {
       requestId,
@@ -931,7 +985,6 @@ export function registerIndividualStudentPortalRoutes(
       note,
       updatedApplication: rawUpdatedApp,
       application,
-      isFullyCompleted: rawIsFullyCompleted,
     } = (req.body || {}) as {
       isFullyCompleted?: boolean;
       requestId?: string;
@@ -944,91 +997,66 @@ export function registerIndividualStudentPortalRoutes(
     };
     const explanation = (rawExplanation || note || '').trim();
     const updatedApplication = rawUpdatedApp || application;
-    const nowStr = new Date().toLocaleDateString('vi-VN');
-
-    if (updatedApplication && typeof updatedApplication === 'object') {
-      const existingStuApp = portalState.studentApplications[id] || {};
-      const nextOtherAchievements =
-        Array.isArray(updatedApplication.otherAchievements) &&
-        updatedApplication.otherAchievements.length > 0
-          ? updatedApplication.otherAchievements
-          : Array.isArray(existingStuApp.otherAchievements)
-          ? existingStuApp.otherAchievements
-          : [];
-      const incomingSupps = Array.isArray(updatedApplication.supplementRequests)
-        ? updatedApplication.supplementRequests
-        : Array.isArray(existingStuApp.supplementRequests)
-        ? existingStuApp.supplementRequests
-        : [];
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const normalizedStuSupps = incomingSupps.map((s: Record<string, any>) => {
-        const matchesTarget = requestId ? s.id === requestId : rawIsFullyCompleted === true;
-        if (matchesTarget && (s.status === 'active' || s.status === 'open')) {
-          return {
-            ...s,
-            status: 'completed',
-            respondedAt: nowStr,
-            studentExplanation: explanation || s.studentExplanation,
-          };
-        }
-        return s;
-      });
-      const remainingActiveStuSupps = normalizedStuSupps.filter(
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (s: Record<string, any>) => s.status === 'active'
-      );
-      portalState.studentApplications[id] = {
-        ...existingStuApp,
-        ...updatedApplication,
-        otherAchievements: nextOtherAchievements,
-        supplementRequests: normalizedStuSupps,
-        applicationId: id,
-        status: remainingActiveStuSupps.length > 0 ? 'supplement_required' : 'supplement_sent',
-      };
-      syncStaffRecordFromStudentApplication(portalState.studentApplications[id], {
-        createIfMissing: true,
-      });
-    } else if (portalState.studentApplications[id]) {
-      if (Array.isArray(portalState.studentApplications[id].supplementRequests)) {
-        portalState.studentApplications[id].supplementRequests =
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          portalState.studentApplications[id].supplementRequests.map((s: Record<string, any>) => {
-            const matchesTarget = requestId ? s.id === requestId : rawIsFullyCompleted === true;
-            if (matchesTarget && (s.status === 'active' || s.status === 'open')) {
-              return {
-                ...s,
-                status: 'completed',
-                respondedAt: nowStr,
-                studentExplanation: explanation || s.studentExplanation,
-              };
-            }
-            return s;
-          });
-      }
-      const remainingActiveStuSupps = Array.isArray(
-        portalState.studentApplications[id].supplementRequests
-      )
-        ? portalState.studentApplications[id].supplementRequests.filter(
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            (s: Record<string, any>) => s.status === 'active'
-          )
-        : [];
-      portalState.studentApplications[id].status =
-        remainingActiveStuSupps.length > 0 ? 'supplement_required' : 'supplement_sent';
-    }
-
-    const idx = portalState.individualStaffRecords.findIndex((r) => r.applicationId === id);
-    if (idx === -1) {
-      res.status(404).json({
-        success: false,
-        error: `Không tìm thấy hồ sơ cá nhân ${id}`,
-      });
-      return;
-    }
-
-    const current = portalState.individualStaffRecords[idx];
+    const nowStr = new Date().toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+    const existing = portalState.studentApplications[id];
+    const current = portalState.individualStaffRecords.find((record) => record.applicationId === id);
+    if (!existing || !current) throw ApiError.notFound('hồ sơ cá nhân', 'APPLICATION_NOT_FOUND');
+    const actor = requirePortalApplicant(req, 'STUDENT', existing.student?.email || existing.applicantProfileSnapshot?.email, existing.applicantUserId);
     const isSchoolStage = current.currentReviewStage === 'SCHOOL';
-    const stuApp = portalState.studentApplications[id];
+    const studentRequests = Array.isArray(existing.supplementRequests) ? existing.supplementRequests : [];
+    const staffRequests = Array.isArray(current.workspaceState?.supplementRequests) ? current.workspaceState.supplementRequests : [];
+    const stage = current.currentReviewStage;
+    if (!['SCHOOL', 'CITY'].includes(stage) || (isSchoolStage && current.schoolReviewSummary?.isForwardedToCity)) {
+      throw ApiError.conflict('Hồ sơ đã chuyển cấp xét. Vui lòng tải lại hồ sơ.', 'SUPPLEMENT_NOT_OPEN');
+    }
+    const savedRequests = mergeSavedSchoolSupplementRequests([], staffRequests, studentRequests);
+    const sources = isNeonDbSyncEnabled() ? await (await dbManager.getClient()).supplementRequest.findMany({
+      where: { track: 'INDIVIDUAL', individualApplication: { OR: [{ id }, { applicationCode: id }] } },
+      include: { responses: true },
+      orderBy: { requestedAt: 'desc' },
+    }) : [];
+    const requests = mergePortalSupplementRequests(savedRequests, relationalSupplementRequests(existing, sources));
+    const { ids: selectedIds, dbId, target } = selectSupplement(requestId, requests, sources, stage);
+    if (isNeonDbSyncEnabled() && !dbId && !staffRequests.some((r: any) => r.id === requestId && isWaiting(r))) {
+      throw ApiError.conflict('Không tìm thấy yêu cầu còn mở. Vui lòng tải lại hồ sơ.', 'SUPPLEMENT_NOT_OPEN');
+    }
+    const evidenceIds = new Set<string>();
+    const published = mergeSupplementApplication(existing, updatedApplication, [target], (file, requirementId) => {
+      const stored = portalState.evidenceIndex.get(file.id);
+      if (!stored || stored.applicationId !== id || stored.ownerTrack !== 'INDIVIDUAL' ||
+          ![requirementId, target.criterionId].includes(stored.requirementOrCriterionId)) {
+        throw ApiError.badRequest('Minh chứng chưa tải lên đúng mục. Vui lòng tải lại tệp và gửi lại.', 'SUPPLEMENT_FILE_NOT_READY');
+      }
+      evidenceIds.add(stored.id);
+      return {
+        id: stored.id, name: stored.name, size: stored.size, fileType: stored.fileType,
+        uploadedAt: stored.uploadedAt, status: 'ready', url: '/api/v2/portal/evidence/' + encodeURIComponent(stored.id),
+      };
+    });
+    if (!explanation && !evidenceIds.size) {
+      const values = (app: Record<string, any>) => (app.criteria || []).flatMap((c: Record<string, any>) =>
+        collectCriterionDeclarations(c).map(({ id, value, detail, date, metadata }) => ({ id, value, detail, date, metadata }))
+      );
+      if (isDeepStrictEqual(values(published), values(existing))) {
+        throw ApiError.badRequest('Hãy thêm minh chứng, chỉnh sửa kê khai hoặc nhập giải trình trước khi gửi.', 'SUPPLEMENT_EMPTY');
+      }
+    }
+    const aliases = requestAliases(requests, sources);
+    const isPending = (r: Record<string, any>) => isWaiting(r) && !aliases.has(r.id) &&
+      (!r.originatingReviewStage || r.originatingReviewStage === stage);
+    const normalizedStuSupps = requests.map((request) => selectedIds.has(request.id) ? {
+      ...request,
+      status: 'completed',
+      staffStatus: 'student_returned',
+      respondedAt: nowStr,
+      studentExplanation: explanation || request.studentExplanation,
+    } : request);
+    const hasRemainingActive = normalizedStuSupps.some(isPending);
+    const stuApp: Record<string, any> = {
+      ...published,
+      status: hasRemainingActive ? 'supplement_required' : 'supplement_sent',
+      supplementRequests: normalizedStuSupps,
+    };
 
     const existingWs = current.workspaceState || {
       applicationId: id,
@@ -1042,27 +1070,15 @@ export function registerIndividualStudentPortalRoutes(
       historyEvents: [],
     };
 
-    const nextWsSupplementRequests = Array.isArray(existingWs.supplementRequests)
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ? existingWs.supplementRequests.map((sr: Record<string, any>) => {
-          const matchesTarget = requestId ? sr.id === requestId : rawIsFullyCompleted === true;
-          if (matchesTarget && (sr.status === 'active' || sr.staffStatus === 'waiting_student')) {
-            return {
-              ...sr,
-              staffStatus: 'student_returned',
-              studentReturnedAt: nowStr,
-              studentRespondedAt: nowStr,
-              studentExplanation: explanation || sr.studentExplanation,
-            };
-          }
-          return sr;
-        })
-      : [];
+    const nextWsSupplementRequests: Record<string, any>[] = normalizedStuSupps.map(sr =>
+      selectedIds.has(sr.id) ? { ...sr, studentReturnedAt: nowStr, studentRespondedAt: nowStr } : sr
+    );
+    const waiting = nextWsSupplementRequests.find(isPending);
 
     const returnedCriterionIds = new Set<string>(
       nextWsSupplementRequests
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .filter((sr: Record<string, any>) => sr.staffStatus === 'student_returned')
+        .filter((sr: Record<string, any>) => selectedIds.has(sr.id) && sr.staffStatus === 'student_returned')
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         .map((sr: Record<string, any>) => String(sr.criterionId || ''))
         .filter(Boolean)
@@ -1076,12 +1092,14 @@ export function registerIndividualStudentPortalRoutes(
       const matchingReturnedReq = nextWsSupplementRequests.find(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (sr: Record<string, any>) =>
+          selectedIds.has(sr.id) &&
           sr.staffStatus === 'student_returned' &&
           (sr.declarationId
             ? sr.declarationId === rec.declarationId
             : sr.requirementId === rec.requirementId)
       );
-      if (rec.status === 'needs_supplement' || Boolean(matchingReturnedReq)) {
+      if (matchingReturnedReq && !nextWsSupplementRequests.some(sr => isPending(sr) &&
+          (sr.declarationId ? sr.declarationId === rec.declarationId : sr.requirementId === rec.requirementId))) {
         const addedEv = collectAddedEvidenceForScope(
           stuApp,
           rec.criterionId,
@@ -1094,7 +1112,7 @@ export function registerIndividualStudentPortalRoutes(
           'Sinh viên đã bổ sung minh chứng hoàn tất.';
         nextScopeRecords[scopeKey] = {
           ...rec,
-          status: 'supplement_returned',
+          status: rec.status === 'suitable' || rec.status === 'unsuitable' ? rec.status : 'supplement_returned',
           supplementDiff: {
             requestId:
               matchingReturnedReq?.id ||
@@ -1122,7 +1140,7 @@ export function registerIndividualStudentPortalRoutes(
     }
 
     for (const sr of nextWsSupplementRequests) {
-      if (sr.staffStatus !== 'student_returned' || !sr.requirementId) continue;
+      if (!selectedIds.has(sr.id) || sr.staffStatus !== 'student_returned' || !sr.requirementId) continue;
       const canonicalKey = sr.declarationId
         ? `decl:${sr.declarationId}`
         : `req:${sr.requirementId}`;
@@ -1211,7 +1229,7 @@ export function registerIndividualStudentPortalRoutes(
             )
           : cr.evidenceCount ?? 0;
 
-      if (cr.status === 'needs_supplement' || returnedCriterionIds.has(cid)) {
+      if (returnedCriterionIds.has(cid) && !existingWs.criterionCompletedMap?.[cid] && !normalizedStuSupps.some((request) => request.criterionId === cid && isPending(request))) {
         return {
           ...cr,
           declaredCount,
@@ -1252,14 +1270,10 @@ export function registerIndividualStudentPortalRoutes(
         (sr: Record<string, any>) => sr.staffStatus === 'student_returned'
       ) || current.supplementSummary?.latestRequest;
 
-    const hasRemainingActive = (nextWsSupplementRequests || []).some(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (sr: Record<string, any>) => sr.status === 'active' || sr.staffStatus === 'waiting_student'
-    );
-    const isCompletedFinal =
-      rawIsFullyCompleted !== undefined ? Boolean(rawIsFullyCompleted) : !hasRemainingActive;
+    const isCompletedFinal = !hasRemainingActive;
+    const preserveConclusion = !!existingWs.completedAt || current.workflowStatus === 'review_completed';
 
-    if (stuApp && isSchoolStage) {
+    if (isSchoolStage && !preserveConclusion) {
       stuApp.schoolPreliminaryStatus = isCompletedFinal
         ? 'supplement_returned'
         : stuApp.schoolPreliminaryStatus || 'supplement_requested';
@@ -1268,14 +1282,14 @@ export function registerIndividualStudentPortalRoutes(
     const updated = {
       ...current,
       workspaceState: nextWorkspaceState,
-      workflowStatus: isCompletedFinal
+      workflowStatus: !preserveConclusion && isCompletedFinal
         ? 'supplement_returned'
         : current.workflowStatus || 'supplement_requested',
-      schoolPreliminaryStatus: isSchoolStage
+      schoolPreliminaryStatus: !preserveConclusion && isSchoolStage && isCompletedFinal
         ? 'supplement_returned'
         : current.schoolPreliminaryStatus,
       schoolReviewSummary:
-        isSchoolStage && current.schoolReviewSummary
+        !preserveConclusion && isSchoolStage && current.schoolReviewSummary && isCompletedFinal
           ? {
               ...current.schoolReviewSummary,
               status: 'supplement_returned',
@@ -1295,82 +1309,50 @@ export function registerIndividualStudentPortalRoutes(
           nextWsSupplementRequests.length ||
           current.supplementSummary?.requestCount ||
           1,
-        activeStatus: 'student_returned',
+        activeStatus: waiting ? 'waiting_student' : 'student_returned',
         returnedDaysAgo: 0,
-        latestRequest: latestReturnedReq
+        latestRequest: waiting || (latestReturnedReq
           ? {
               ...latestReturnedReq,
               staffStatus: 'student_returned',
               returnedAt: nowStr,
               studentExplanation: explanation || latestReturnedReq.studentExplanation,
             }
-          : undefined,
+          : undefined),
       },
-      studentApplication: stuApp || current.studentApplication,
+      studentApplication: stuApp,
     };
-    portalState.individualStaffRecords[idx] = updated;
-    savePortalStateToDisk();
+    await persistPortalSubmission([
+      { collection: 'student_application', key: id, payload: stuApp },
+      { collection: 'staff_record', key: id, payload: updated },
+    ], () => {
+      portalState.studentApplications[id] = stuApp;
+      const index = portalState.individualStaffRecords.findIndex((record) => record.applicationId === id);
+      if (index >= 0) portalState.individualStaffRecords[index] = updated;
+      else portalState.individualStaffRecords.unshift(updated);
+    }, dbId ? {
+      applicationId: id, dbId, stage, evidenceIds: [...evidenceIds],
+      actorId: actor.userId,
+      actorName: actor.fullName,
+      explanation,
+    } : undefined);
 
-    const actor = resolveSessionActor(req);
     appendPortalAuditLog({
       track: 'INDIVIDUAL',
       applicationId: id,
       action: 'SUBMIT_INDIVIDUAL_SUPPLEMENT',
-      actorId: actor.id,
-      actorName: actor.name,
-      actorRole: actor.role,
+      actorId: actor.userId,
+      actorName: actor.fullName,
+      actorRole: actor.activeRole,
       details: `Gửi phản hồi bổ sung hồ sơ cá nhân: ${explanation || 'Bổ sung minh chứng'}`,
     });
 
-    // Persist SupplementResponse in Neon DB if available
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    dbManager.getClient().then(async (prisma: any) => {
-      if (!prisma) return;
-      try {
-        const targetDbReq = await prisma.supplementRequest.findFirst({
-          where: {
-            OR: [
-              ...(requestId ? [{ id: requestId }] : []),
-              {
-                individualApplication: {
-                  OR: [{ id }, { applicationCode: id }],
-                },
-                status: 'OPEN',
-              },
-            ],
-          },
-        });
-        if (targetDbReq) {
-          await prisma.supplementResponse.create({
-            data: {
-              supplementRequestId: targetDbReq.id,
-              responderUserId: actor.id || 'student',
-              responderNameSnapshot: actor.name || 'Sinh viên',
-              explanationNote: explanation || 'Sinh viên đã bổ sung minh chứng',
-              attachedEvidenceIds: [],
-            },
-          });
-          await prisma.supplementRequest.update({
-            where: { id: targetDbReq.id },
-            data: { status: 'RESUBMITTED' },
-          });
-        }
-        if (isCompletedFinal) {
-          await prisma.supplementRequest.updateMany({
-            where: {
-              individualApplication: {
-                OR: [{ id }, { applicationCode: id }],
-              },
-              status: 'OPEN',
-            },
-            data: { status: 'RESUBMITTED' },
-          });
-        }
-      } catch (err) {
-        console.warn('[DomainPortal] Warning persisting supplement response to DB:', err);
-      }
-    }).catch(() => {});
-
-    res.status(200).json({ success: true, data: updated });
-  });
+    res.status(200).json({
+      success: true, confirmedRequestId: requestId, data: updated,
+      application: {
+        ...stuApp, draftEvidenceIds: draftEvidenceIds(stuApp),
+        supplementRequests: studentRequestsForDisplay(normalizedStuSupps, sources),
+      },
+    });
+  }));
 }

@@ -29,6 +29,7 @@ import { PreSubmitReviewContent } from '../../components/submission/PreSubmitRev
 import { SubmitConfirmationDialog } from '../../components/submission/SubmitConfirmationDialog';
 import { SupplementConfirmDialog } from '../../components/supplement/SupplementConfirmDialog';
 import { ResumeReviewFloatingBar } from '../../components/submission/ResumeReviewFloatingBar';
+import { findSupplementRequest, isSupplementActionAllowed } from '../../components/supplement/supplementHelpers';
 import { AddEditDeclarationModal } from '../../components/application/AddEditDeclarationModal';
 import { AddEvidenceModal } from '../../components/application/AddEvidenceModal';
 
@@ -105,6 +106,7 @@ export interface StudentApplicationInspectorsAndModalsProps {
   };
   onCloseAddEvidenceModal: () => void;
   onSaveEvidenceFromModal: (newFiles: ApplicationEvidence[]) => void;
+  onRemoveEvidenceFromModal: (reqId: string, declId: string, fileId: string) => Promise<void>;
 }
 
 export const StudentApplicationInspectorsAndModals: React.FC<
@@ -151,7 +153,13 @@ export const StudentApplicationInspectorsAndModals: React.FC<
   addEvidenceModalState,
   onCloseAddEvidenceModal,
   onSaveEvidenceFromModal,
+  onRemoveEvidenceFromModal,
 }) => {
+  const { reqId, declId } = addEvidenceModalState;
+  const editingRequest = submissionState === 'supplement_required' && addEditModalState.requirement
+    ? findSupplementRequest(application.supplementRequests || [], addEditModalState.requirement.criterionId,
+        addEditModalState.requirement.id, addEditModalState.declaration?.id)
+    : undefined;
   return (
     <>
       {/* PRE-SUBMIT REVIEW INSPECTOR */}
@@ -288,6 +296,10 @@ export const StudentApplicationInspectorsAndModals: React.FC<
       {addEditModalState.criterion && addEditModalState.requirement && (
         <AddEditDeclarationModal
           isOpen={addEditModalState.isOpen}
+          applicationId={application.applicationId}
+          canAttachEvidence={submissionState !== 'supplement_required' || Boolean(editingRequest &&
+            (isSupplementActionAllowed(editingRequest.allowedActions, 'addEvidence') ||
+              (!addEditModalState.declaration && isSupplementActionAllowed(editingRequest.allowedActions, 'addDeclaration'))))}
           onClose={onCloseAddEditModal}
           criterion={addEditModalState.criterion}
           requirement={addEditModalState.requirement}
@@ -301,11 +313,18 @@ export const StudentApplicationInspectorsAndModals: React.FC<
       {/* ADD EVIDENCE DEDICATED DESKTOP MODAL */}
       <AddEvidenceModal
         isOpen={addEvidenceModalState.isOpen}
+        isSupplementMode={submissionState === 'supplement_required'}
+        applicationId={application.applicationId}
+        requirementId={addEvidenceModalState.reqId}
         onClose={onCloseAddEvidenceModal}
         declarationTitle={addEvidenceModalState.declTitle}
         criterionName={addEvidenceModalState.criterionName}
         requirementTitle={addEvidenceModalState.reqTitle}
         existingFiles={addEvidenceModalState.existingFiles}
+        draftEvidenceIds={application.draftEvidenceIds}
+        onRemoveEvidence={submissionState === 'supplement_required' && !isReadOnly
+          ? fileId => onRemoveEvidenceFromModal(reqId, declId, fileId)
+          : undefined}
         onAddEvidence={onSaveEvidenceFromModal}
       />
     </>
