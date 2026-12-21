@@ -1541,8 +1541,8 @@
     },
     {
       "path": "src/features/staff-workflow/useStaffWorkflowCoordination.ts",
-      "sizeBytes": 58152,
-      "sha256": "2fde6d000e654785bf8f2788278f045a5a564cb8516c93ec8b278eeafff6e0b2"
+      "sizeBytes": 57684,
+      "sha256": "4bf0599dbd64abebc33eac272b77b4f48ec4fab48e85a92a6caf4effd59235a2"
     },
     {
       "path": "src/features/student-application/useStudentDeclarationAndEvidenceModals.ts",
@@ -2056,8 +2056,8 @@
     },
     {
       "path": "src/staff/components/review/OfficerReviewWorkspace.tsx",
-      "sizeBytes": 45837,
-      "sha256": "aa1ba8abb3b0d91f166f7fc3eb6a998aa81ba0653452f72f735c0df31d5ad4b8"
+      "sizeBytes": 45881,
+      "sha256": "4d5f492fa219e272aaa2994a6dad468fb6fd21d5349b656abd3b52c95371f757"
     },
     {
       "path": "src/staff/components/review/ReviewApplicationHeader.tsx",
@@ -2141,8 +2141,8 @@
     },
     {
       "path": "src/staff/components/review/useOfficerReviewMutations.ts",
-      "sizeBytes": 17307,
-      "sha256": "f81d9bb083bae575e8460cf25c62bbdea246e1df11f34e7d57af75ac28962a9d"
+      "sizeBytes": 16391,
+      "sha256": "7983b149b5c6f79e37067e05dce3ada6058130ee340c60a11956921bf7126ee9"
     },
     {
       "path": "src/staff/components/school/SchoolBackofficeViews.tsx",
@@ -2326,8 +2326,8 @@
     },
     {
       "path": "src/staff/schoolSelectors.ts",
-      "sizeBytes": 28694,
-      "sha256": "db6d014c4d63a6a92e148e83b9058891bd4f5bbbe21fe48f7b0a5dbda8ae98fd"
+      "sizeBytes": 29451,
+      "sha256": "b432779b7840537723af20ae3df47ec24be700bc1df916d6c84b3a13ddc944e1"
     },
     {
       "path": "src/staff/statusMap.ts",
@@ -2376,8 +2376,8 @@
     },
     {
       "path": "src/test/dual-mode-backend.test.ts",
-      "sizeBytes": 38671,
-      "sha256": "d0ce4e70b5985f54187d4ef156603b21fa791018d971deb0a07ae87dbbd1315c"
+      "sizeBytes": 40632,
+      "sha256": "0ad7d63c7b337e89264d2931029c4956518a3c4894501f48f82b2503762aa2cd"
     },
     {
       "path": "src/test/lean1DeclarationSimplification.test.ts",

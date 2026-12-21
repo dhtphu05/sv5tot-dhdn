@@ -18,6 +18,7 @@ import { FakeIdentityRepository } from '../../backend/tests/fakes/fakeIdentityRe
 import { FakeSessionRepository } from '../../backend/tests/fakes/fakeSessionRepository';
 import { FakeEvidenceRepository } from '../../backend/tests/fakes/fakeEvidenceRepository';
 import { FakeIndividualApplicationRepository } from '../../backend/tests/fakes/fakeIndividualApplicationRepository';
+import { FakeSchoolReviewRepository } from '../../backend/tests/fakes/fakeSchoolReviewRepository';
 import { FakeSchoolForwardingBatchRepository } from '../../backend/tests/fakes/fakeSchoolForwardingBatchRepository';
 import {
   setExecutionMode,
@@ -36,6 +37,7 @@ import { resolveDomainServices } from '../entities/services/modeResolver';
 describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () => {
   let server: http.Server;
   let baseUrl = '';
+  const applicationRepo = new FakeIndividualApplicationRepository();
 
   before(async () => {
     resetDomainPortalState();
@@ -43,7 +45,8 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
       identityRepo: new FakeIdentityRepository(),
       sessionRepo: new FakeSessionRepository(),
       evidenceRepo: new FakeEvidenceRepository(),
-      applicationRepo: new FakeIndividualApplicationRepository(),
+      applicationRepo,
+      schoolReviewRepo: new FakeSchoolReviewRepository(applicationRepo),
       schoolForwardingBatchRepo: new FakeSchoolForwardingBatchRepository(),
     });
     server = http.createServer(app);
@@ -794,7 +797,7 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
 
     // 5. School Officer logs in and fetches review-workspace -> verify 100% of declarations, otherAchievements, metadata, and evidence are preserved
     const schoolAuth = await services.auth.loginWithCredentials({
-      email: 'an.nv@udn.vn',
+      email: 'canbo.due@udn.vn',
       preferredTrack: 'STAFF',
     });
     const schoolActor = {
@@ -855,8 +858,46 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
     assert.ok(officerFetchedEv?.base64Content);
 
     // 6. School Officer requests supplement -> Student responds with updated declaration -> School Officer sees supplement_returned
+    // The portal test fixture stores its application separately from the school review repository.
+    const now = new Date();
+    applicationRepo.applications.set(studentApp.applicationId, {
+      id: studentApp.applicationId,
+      applicationCode: studentApp.applicationId,
+      seasonId: 'season-2025-2026',
+      applicantUserId: studentApp.student.studentId,
+      institutionId: 'inst-due',
+      schoolReviewUnitId: 'unit-due',
+      facultyName: studentApp.student.faculty,
+      className: '48K01.1',
+      academicYear: '2025–2026',
+      studentCodeSnapshot: studentApp.student.studentId,
+      fullNameSnapshot: studentApp.student.fullName,
+      declaredCriteriaCount: 5,
+      totalEvidenceCount: 1,
+      currentReviewStage: 'SCHOOL_PRELIMINARY',
+      schoolPreliminaryStatus: 'PENDING_SCHOOL_REVIEW',
+      cityWorkflowStatus: 'NOT_AT_CITY',
+      submittedToSchoolAt: now,
+      openSupplementCount: 0,
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const requestReason = 'Vui lòng bổ sung số quyết định công nhận chiến sĩ Mùa hè xanh.';
+    const { data: { supplement } } = await apiRequest<{ data: { supplement: { id: string } } }>(
+      `/api/v2/school-reviews/${studentApp.applicationId}/supplements`,
+      {
+        method: 'POST',
+        body: {
+          criterionOrReqCode: 'volunteer-campaign',
+          scopeType: 'DECLARATION_ITEM',
+          targetDeclarationId: 'decl-due-vol',
+          requestReason,
+        },
+      }
+    );
     const supReq = {
-      id: 'sup-due-001',
+      id: supplement.id,
       criterionId: 'volunteer',
       criterionName: 'Tình nguyện tốt',
       criterionNumber: 4,
@@ -865,9 +906,7 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
       declarationId: 'decl-due-vol',
       declarationTitle: 'Chiến dịch Mùa hè xanh 2026 (05 ngày tình nguyện)',
       scopeLevel: 'declaration',
-      message: 'Vui lòng bổ sung số quyết định công nhận chiến sĩ Mùa hè xanh.',
-      requestedAt: '27/10/2026 · 15:00',
-      deadline: '10/11/2026',
+      message: requestReason,
       allowedActions: ['editText', 'addEvidence'],
       status: 'active',
       staffStatus: 'waiting_student',
@@ -916,7 +955,7 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
     const reloadedStudentApp = await services.individual.getStudentApplication(studentApp.applicationId);
     assert.equal(reloadedStudentApp?.status, 'supplement_required');
     assert.equal(reloadedStudentApp?.supplementRequests?.length, 1);
-    assert.equal(reloadedStudentApp?.supplementRequests?.[0].id, 'sup-due-001');
+    assert.equal(reloadedStudentApp?.supplementRequests?.[0].id, supplement.id);
     assert.equal(reloadedStudentApp?.otherAchievements?.length, 2);
 
     // Student submits supplement response
@@ -936,11 +975,17 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
     await apiRequest(`/api/v2/portal/individual/applications/${studentApp.applicationId}/supplement`, {
       method: 'POST',
       body: {
+        requestId: supplement.id,
         updatedApplication: studentApp,
         explanation: 'Em đã bổ sung số QĐ ạ.',
         actor: { id: '201122334', name: 'Lê Thị Thu Hà', role: 'STUDENT' },
       },
     });
+
+    const returnedStudentApp = await services.individual.getStudentApplication(studentApp.applicationId);
+    assert.equal(returnedStudentApp?.supplementRequests?.length, 1);
+    assert.equal(returnedStudentApp?.supplementRequests?.[0].id, supplement.id);
+    assert.equal(returnedStudentApp?.supplementRequests?.[0].staffStatus, 'student_returned');
 
     // 7. School Officer completes preliminary review & forwards to City
     await services.schoolReview.completeSchoolPreliminaryReview({
