@@ -69,6 +69,7 @@ export const ROUTE_REQUIRED_CAPABILITIES: Record<
     'VIEW_COMMITTEE_QUEUE',
   ],
   attention: ['VIEW_ASSIGNED_APPLICATIONS', 'VIEW_ALL_APPLICATIONS'],
+  unit_progress: [], // Restricted by the active ĐHĐN role below.
   supplements: ['REQUEST_SUPPLEMENT', 'ASSIGN_APPLICATIONS'],
   assignments: ['ASSIGN_APPLICATIONS'],
   workload: ['VIEW_WORKLOAD'],
@@ -108,6 +109,9 @@ export function canAccessStaffRoute(
   user: StaffUser,
   routeId: StaffRouteId
 ): boolean {
+  if (routeId === 'unit_progress') {
+    return ['CITY_OFFICER', 'CITY_MANAGER', 'CITY_COMMITTEE', 'ADMIN'].includes(user.primaryRole);
+  }
   // Note: admin_deadlines requires MANAGE_SEASON so Manager uses 'deadlines' while Admin uses 'admin_deadlines'
   if (routeId === 'admin_deadlines') {
     return can(user, 'MANAGE_SEASON') && can(user, 'MANAGE_DEADLINES');
@@ -132,6 +136,8 @@ export function getPathForStaffRoute(
       return `/staff/applications/${applicationId || 'APP-2026-DN-102220123'}/review`;
     case 'attention':
       return '/staff/attention';
+    case 'unit_progress':
+      return '/staff/unit-progress';
     case 'supplements':
       return '/staff/supplements';
     case 'assignments':
@@ -233,6 +239,8 @@ export function parseStaffUrlPath(pathname: string): {
       return { routeId: 'applications' };
     case '/staff/attention':
       return { routeId: 'attention' };
+    case '/staff/unit-progress':
+      return { routeId: 'unit_progress' };
     case '/staff/supplements':
       return { routeId: 'supplements' };
     case '/staff/assignments':

@@ -415,6 +415,69 @@ describe('Backend V2: School Review Service Unit Tests', () => {
     assert.deepEqual({ student, staff }, original);
   });
 
+  for (const incoming of ['legacy', 'canonical', 'ambiguous', 'cancelled', 'contradiction', 'returned']) {
+    it('synchronizes only a unique school supplement pair via ' + incoming, async () => {
+      const { portalState } = await import('../../src/modules/domainPortal/domainPortal.state');
+      const code = 'HS-2026-001';
+      const data = {
+        criterionOrReqCode: 'academic-gpa', scopeType: 'CRITERION_OR_REQUIREMENT' as const,
+        targetDeclarationId: code + '__decl-7', requestReason: 'Bổ sung bảng điểm',
+      };
+      const request = await service.requestSupplement(mockOfficer, 'app-udn-001', data);
+      const legacy = { id: 'sup-req-' + request.requestedAt.getTime(), originatingReviewStage: 'SCHOOL',
+        requirementId: data.criterionOrReqCode, declarationId: 'decl-7', message: data.requestReason,
+        status: 'completed', staffStatus: 'student_returned', responses: [{ id: 'real-reply' }],
+        ...(incoming === 'cancelled' && { resolutionStatus: 'CANCELLED' }),
+        ...(incoming === 'contradiction' && { resolutionStatus: 'RESOLVED_UNSATISFIED' }) };
+      const canonical = { ...legacy, id: request.id, resolutionStatus: undefined, status: 'active', staffStatus: 'waiting_student', responses: [] };
+      const sibling = { ...canonical, id: 'another', declarationId: 'decl-8',
+        ...(incoming === 'returned' && { status: 'completed', staffStatus: 'student_returned' }) };
+      const supplementRequests = [legacy, canonical, sibling];
+      const staff = { applicationId: code, currentReviewStage: 'SCHOOL', schoolReviewUnitId: 'unit-udn',
+        supplementSummary: { latestRequest: canonical, activeStatus: 'waiting_student' },
+        workspaceState: { reviewStage: 'SCHOOL', supplementRequests } };
+      const previous = portalState.individualStaffRecords;
+      const oldStudent = portalState.studentApplications[code];
+      portalState.studentApplications[code] = { applicationId: code, reviewStage: 'SCHOOL', supplementRequests, pendingRevision: { note: 'private draft' } };
+      portalState.individualStaffRecords = [staff];
+      try {
+        if (incoming === 'cancelled' || incoming === 'contradiction') {
+          for (const id of [legacy.id, request.id]) {
+            await assert.rejects(service.resolveSupplement(mockOfficer, 'app-udn-001', id, 'RESOLVED_SATISFIED'),
+              (e: any) => e.status === 409);
+            assert.equal(reviewRepo.supplementRequests.get(request.id)?.status, 'OPEN');
+          }
+          return;
+        }
+        if (incoming === 'ambiguous') {
+          reviewRepo.supplementRequests.set('second', { ...request, id: 'second' });
+          await assert.rejects(service.resolveSupplement(mockOfficer, 'app-udn-001', legacy.id, 'RESOLVED_SATISFIED'),
+            (e: any) => e.status === 409);
+          assert.equal(reviewRepo.supplementRequests.get(request.id)?.status, 'OPEN');
+          assert.equal(reviewRepo.supplementRequests.get('second')?.status, 'OPEN');
+          return;
+        }
+        await service.resolveSupplement(mockOfficer, 'app-udn-001', incoming === 'legacy' ? legacy.id : request.id,
+          'RESOLVED_SATISFIED');
+        assert.equal(reviewRepo.supplementRequests.get(request.id)?.status, 'RESOLVED_SATISFIED');
+        assert.equal(portalState.studentApplications[code].pendingRevision.note, 'private draft');
+        assert.equal(portalState.individualStaffRecords[0].studentApplication.pendingRevision, undefined);
+        assert.equal(portalState.individualStaffRecords[0].supplementSummary.activeStatus, sibling.staffStatus);
+        assert.equal(portalState.individualStaffRecords[0].supplementSummary.latestRequest.id, sibling.id);
+        for (const rows of [portalState.studentApplications[code].supplementRequests,
+          portalState.individualStaffRecords[0].workspaceState.supplementRequests]) {
+          assert.deepEqual(rows.map((r: any) => r.staffStatus), ['closed', 'closed', sibling.staffStatus]);
+          assert.deepEqual(rows[0].responses, [{ id: 'real-reply' }]);
+          assert.deepEqual(rows[2], sibling);
+        }
+      } finally {
+        portalState.individualStaffRecords = previous;
+        if (oldStudent) portalState.studentApplications[code] = oldStudent;
+        else delete portalState.studentApplications[code];
+      }
+    });
+  }
+
   it('forwards recommended application to city and updates status', async () => {
     // Save 5 judgments
     for (const code of ['ETHICS', 'ACADEMIC', 'PHYSICAL', 'VOLUNTEER', 'INTEGRATION'] as const) {

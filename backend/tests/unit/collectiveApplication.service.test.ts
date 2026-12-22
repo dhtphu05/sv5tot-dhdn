@@ -36,9 +36,9 @@ describe('Backend V2: Collective Application Domain Service Unit Tests', () => {
     sessionId: 'sess-preparer-1',
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     fakeRepo = new FakeCollectiveApplicationRepository();
-    seasonRepo = new FakeSeasonRepository();
+    seasonRepo = await FakeSeasonRepository.withOpenSubmissions();
     seasonService = new SeasonService(seasonRepo);
     service = new CollectiveApplicationService(fakeRepo, seasonService);
   });

@@ -1,5 +1,5 @@
 /**
- * 5TOT ĐHĐN — Danh mục 52 Khoa trực thuộc 09 Đơn vị đào tạo ĐHĐN (Cập nhật 2026)
+ * 5TOT ĐHĐN — Danh mục 53 khoa và viện trực thuộc 09 đơn vị đào tạo ĐHĐN (Cập nhật 2026)
  * Cơ quan quản lý: Đoàn Thanh niên - Hội Sinh viên Đại học Đà Nẵng
  * Phục vụ định tuyến đăng ký tài khoản, hồ sơ sinh viên và xét sơ tuyển.
  */
@@ -25,7 +25,7 @@ export const CANONICAL_FACULTIES_2026: CanonicalFaculty[] = [
   { id: 'fac-dut-qldacn', institutionId: 'inst-dut', schoolReviewUnitId: 'unit-dut', code: 'DUT_QLDA_CN', name: 'Khoa Quản lý Dự án và Công nghiệp', isActive: true },
   { id: 'fac-dut-kt', institutionId: 'inst-dut', schoolReviewUnitId: 'unit-dut', code: 'DUT_KT', name: 'Khoa Kiến trúc', isActive: true },
 
-  // 2. Trường Đại học Kinh tế (DUE) - 08 Khoa
+  // 2. Trường Đại học Kinh tế (DUE) - 09 khoa và viện
   { id: 'fac-due-qtkd', institutionId: 'inst-due', schoolReviewUnitId: 'unit-due', code: 'DUE_QTKD', name: 'Khoa Quản trị kinh doanh', isActive: true },
   { id: 'fac-due-kt', institutionId: 'inst-due', schoolReviewUnitId: 'unit-due', code: 'DUE_KT', name: 'Khoa Kinh tế', isActive: true },
   { id: 'fac-due-ketoan', institutionId: 'inst-due', schoolReviewUnitId: 'unit-due', code: 'DUE_KETOAN', name: 'Khoa Kế toán', isActive: true },
@@ -34,6 +34,7 @@ export const CANONICAL_FACULTIES_2026: CanonicalFaculty[] = [
   { id: 'fac-due-tcnh', institutionId: 'inst-due', schoolReviewUnitId: 'unit-due', code: 'DUE_TCNH', name: 'Khoa Tài chính - Ngân hàng', isActive: true },
   { id: 'fac-due-dlkdqt', institutionId: 'inst-due', schoolReviewUnitId: 'unit-due', code: 'DUE_DL_KDQT', name: 'Khoa Du lịch và Kinh doanh quốc tế', isActive: true },
   { id: 'fac-due-tmdtcns', institutionId: 'inst-due', schoolReviewUnitId: 'unit-due', code: 'DUE_TMDT_MKT_CNS', name: 'Khoa Thương mại điện tử - Marketing và Công nghệ số', isActive: true },
+  { id: 'fac-due-dtqt', institutionId: 'inst-due', schoolReviewUnitId: 'unit-due', code: 'DUE_DTQT', name: 'Viện Đào tạo Quốc tế', isActive: true },
 
   // 3. Trường Đại học Sư phạm (UED) - 08 Khoa
   { id: 'fac-ued-toantin', institutionId: 'inst-ued', schoolReviewUnitId: 'unit-ued', code: 'UED_TOAN_TIN', name: 'Khoa Toán - Tin', isActive: true },

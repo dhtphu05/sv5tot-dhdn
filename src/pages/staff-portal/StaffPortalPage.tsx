@@ -50,6 +50,7 @@ import { SchoolForwardingRecommendation } from '../../staff/schoolReviewTypes';
 import { getAllCollectiveApplications } from '../../staff/collectiveStore';
 import { StaffAppShell } from '../../staff/components/shell/StaffAppShell';
 import { StaffBackofficeViews } from '../../staff/components/views/StaffBackofficeViews';
+import { UnitProgressPage } from '../../staff/components/analytics/UnitProgressPage';
 import { OfficerReviewWorkspace } from '../../staff/components/review/OfficerReviewWorkspace';
 import { SchoolBackofficeViews } from '../../staff/components/school/SchoolBackofficeViews';
 import { CommitteeApplicationWorkspace } from '../../staff/components/committee/CommitteeApplicationWorkspace';
@@ -60,7 +61,7 @@ import {
   savePersistedDemoSession,
 } from '../../demo/prototypeDemoMode';
 import { StudentApplicationData } from '../../demo/fixtures/studentApplication';
-import { getPathForStaffRoute } from '../../staff/permissions';
+import { canAccessStaffRoute, getPathForStaffRoute } from '../../staff/permissions';
 
 const HERO_STAFF_APP_ID = 'APP-2026-DN-102220123';
 
@@ -70,6 +71,8 @@ export interface StaffPortalPageProps {
   staffRouteId: StaffRouteId;
   setStaffRouteId: React.Dispatch<React.SetStateAction<StaffRouteId>>;
   selectedStaffAppId: string;
+  schoolQueueStatus: 'loading' | 'ready' | 'error' | null;
+  schoolReviewStatus: 'loading' | 'ready' | 'error' | null;
   scenarioResetKey: number;
   prototypeScenarioId: PrototypeScenarioId;
   activeOfficerScenarioId: OfficerDemoScenarioId;
@@ -297,6 +300,8 @@ export const StaffPortalPage: React.FC<StaffPortalPageProps> = ({
   staffRouteId,
   setStaffRouteId,
   selectedStaffAppId,
+  schoolQueueStatus,
+  schoolReviewStatus,
   scenarioResetKey,
   prototypeScenarioId,
   activeOfficerScenarioId,
@@ -488,7 +493,32 @@ export const StaffPortalPage: React.FC<StaffPortalPageProps> = ({
           ).length
         }
       >
-        {staffRouteId === 'application_review' &&
+        {staffRouteId === 'unit_progress' ? (
+          <div className="p-4 sm:p-6">
+            {canAccessStaffRoute(staffUser, staffRouteId)
+              ? <UnitProgressPage key={`${staffUser.id}:${staffUser.primaryRole}`} />
+              : <p role="alert">Tài khoản hiện tại chưa được cấp quyền xem tiến độ theo đơn vị.</p>}
+          </div>
+        ) : (staffRouteId === 'applications' || staffRouteId === 'attention') && cityQueueStatus && cityQueueStatus !== 'ready' ? (
+          <p className="p-8" role={cityQueueStatus === 'error' ? 'alert' : 'status'}>
+            {cityQueueStatus === 'error'
+              ? 'Không tải được danh sách hồ sơ. Vui lòng tải lại trang.'
+              : staffRouteId === 'attention'
+                ? 'Đang tải hồ sơ đã chuyển chính thức…'
+                : 'Đang tải danh sách hồ sơ cá nhân…'}
+          </p>
+        ) : staffRouteId === 'application_review' && cityReviewStatus && cityReviewStatus !== 'ready' ? (
+          <div className="p-8">
+            {cityReviewStatus === 'error' ? (
+              <>
+                <p role="alert">Không tải được chi tiết hồ sơ.</p>
+                <button type="button" className="mt-3 text-[#0D78AE] underline" onClick={retryCityReview}>
+                  Thử lại
+                </button>
+              </>
+            ) : <p role="status">Đang tải hồ sơ và minh chứng…</p>}
+          </div>
+        ) : staffRouteId === 'application_review' &&
         staffUser.primaryRole === 'CITY_COMMITTEE' &&
         selectedStaffRecord &&
         activeCommitteeCase ? (
@@ -512,24 +542,23 @@ export const StaffPortalPage: React.FC<StaffPortalPageProps> = ({
               updateBrowserUrl('/staff/results');
             }}
           />
-        ) : (staffRouteId === 'applications' || staffRouteId === 'attention') && cityQueueStatus && cityQueueStatus !== 'ready' ? (
-          <p className="p-8" role={cityQueueStatus === 'error' ? 'alert' : 'status'}>
-            {cityQueueStatus === 'error'
-              ? 'Không tải được danh sách hồ sơ. Vui lòng tải lại trang.'
-              : staffRouteId === 'attention'
-                ? 'Đang tải hồ sơ đã chuyển chính thức…'
-                : 'Đang tải danh sách hồ sơ cá nhân…'}
-          </p>
-        ) : staffRouteId === 'application_review' && cityReviewStatus && cityReviewStatus !== 'ready' ? (
+        ) : staffRouteId === 'application_review' && schoolReviewStatus && schoolReviewStatus !== 'ready' ? (
           <div className="p-8">
-            {cityReviewStatus === 'error' ? (
-              <>
-                <p role="alert">Không tải được chi tiết hồ sơ.</p>
-                <button type="button" className="mt-3 text-[#0D78AE] underline" onClick={retryCityReview}>
-                  Thử lại
-                </button>
-              </>
-            ) : <p role="status">Đang tải hồ sơ và minh chứng…</p>}
+            <p role={schoolReviewStatus === 'error' ? 'alert' : 'status'}>
+              {schoolReviewStatus === 'error'
+                ? 'Không tải được chi tiết hồ sơ.'
+                : 'Đang tải hồ sơ và minh chứng…'}
+            </p>
+            <button
+              type="button"
+              className="mt-3 font-semibold text-[#0D78AE] underline"
+              onClick={() => {
+                setStaffRouteId('school_applications');
+                updateBrowserUrl('/staff/school/applications');
+              }}
+            >
+              Quay lại hồ sơ sơ tuyển
+            </button>
           </div>
         ) : staffRouteId === 'application_review' ? (
           <OfficerReviewWorkspace
@@ -561,6 +590,13 @@ export const StaffPortalPage: React.FC<StaffPortalPageProps> = ({
             schoolReviewUnitName={staffUser.unitLabel || 'Đại học Đà Nẵng'}
             onMutateWorkspaceState={handleMutateOfficerWorkspace}
           />
+        ) : staffUser.primaryRole === 'SCHOOL_OFFICER' &&
+          schoolQueueStatus && schoolQueueStatus !== 'ready' ? (
+          <p className="p-8" role={schoolQueueStatus === 'error' ? 'alert' : 'status'}>
+            {schoolQueueStatus === 'error'
+              ? 'Không tải được danh sách hồ sơ sơ tuyển. Vui lòng tải lại trang.'
+              : 'Đang tải danh sách hồ sơ sơ tuyển…'}
+          </p>
         ) : staffUser.primaryRole === 'SCHOOL_OFFICER' ? (
           <SchoolBackofficeViews
             currentUser={staffUser}

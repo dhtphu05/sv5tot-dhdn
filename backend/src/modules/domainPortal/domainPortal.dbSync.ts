@@ -11,7 +11,9 @@ import { defaultPasswordHasher } from '../auth/passwordHasher';
 import { ApiError } from '../../shared/errors/apiError';
 import { logger } from '../../shared/logging/logger';
 import { deadlineFields, recordSupplement, type SupplementReturn } from './domainPortal.supplementTarget';
-import { mergePortalSupplementRequests } from './domainPortal.individual.sync';
+import {
+  mergePortalSupplementRequests, schoolRequestsForDisplay, syncWaitingSchoolCopies, syncWaitingSchoolSummary,
+} from './domainPortal.individual.sync';
 import type { PrismaTransactionScope } from '@prisma/client';
 import {
   portalState,
@@ -525,11 +527,11 @@ async function syncStudentApplicationToRelationalTables(prisma: any, app: Record
   });
 
   const activeOpenSuppsCount = Array.isArray(app.supplementRequests)
-    ? app.supplementRequests.filter(
+    ? schoolRequestsForDisplay(app.supplementRequests).filter(
         (s: Record<string, any>) => s.status === 'active' || s.status === 'open'
       ).length
     : Array.isArray(staffRec?.workspaceState?.supplementRequests)
-    ? staffRec.workspaceState.supplementRequests.filter(
+    ? schoolRequestsForDisplay(staffRec.workspaceState.supplementRequests).filter(
         (s: Record<string, any>) =>
           s.status === 'active' && s.staffStatus === 'waiting_student'
       ).length
@@ -1277,6 +1279,7 @@ export async function ensurePortalStateHydratedFromNeonDb(forceRefresh = false):
             .catch(() => []),
         ]);
 
+        const staffByCode = new Map(portalState.individualStaffRecords.map(r => [r.applicationId, r]));
         for (const relApp of relationalApps || []) {
           const code = String(relApp.applicationCode || relApp.id);
           if (!isTestRuntime() && isLegacyMockOrTestAppId(code)) continue;
@@ -1370,7 +1373,23 @@ export async function ensurePortalStateHydratedFromNeonDb(forceRefresh = false):
               existingApp.schoolPreliminaryStatus = 'pending_intake';
             }
             if (mappedSupplementRequests.length > 0) {
-              existingApp.supplementRequests = mergePortalSupplementRequests(existingApp.supplementRequests, mappedSupplementRequests);
+              const staff = staffByCode.get(code);
+              const workspace = staff?.currentReviewStage === 'SCHOOL' ? staff.workspaceState : undefined;
+              existingApp.supplementRequests = mergePortalSupplementRequests(
+                existingApp.supplementRequests, mappedSupplementRequests, relApp.supplementRequests,
+                Array.isArray(workspace?.supplementRequests) ? workspace.supplementRequests : []
+              );
+              if (staff && Array.isArray(workspace?.supplementRequests) && workspace.supplementRequests.length) {
+                const supplementRequests = syncWaitingSchoolCopies(
+                  workspace.supplementRequests, existingApp.supplementRequests, relApp.supplementRequests
+                );
+                if (supplementRequests !== workspace.supplementRequests) {
+                  staff.supplementSummary = syncWaitingSchoolSummary(
+                    staff.supplementSummary, workspace.supplementRequests, supplementRequests
+                  );
+                  staff.workspaceState = { ...workspace, supplementRequests };
+                }
+              }
               const hasActive = existingApp.supplementRequests.some((request: any) => request.status === 'active');
               if (hasActive) {
                 existingApp.status = 'supplement_required';

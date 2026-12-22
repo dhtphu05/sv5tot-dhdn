@@ -17,6 +17,18 @@ export class FakeSeasonRepository implements IAwardSeasonRepository {
     this.seedDefaultSeasons();
   }
 
+  static async withOpenSubmissions(): Promise<FakeSeasonRepository> {
+    const repo = new FakeSeasonRepository();
+    const now = Date.now();
+    await repo.update('season-2025-2026', {
+      individualSubmissionStart: new Date(now - 86_400_000),
+      individualSubmissionEnd: new Date(now + 86_400_000),
+      collectiveSubmissionStart: new Date(now - 86_400_000),
+      collectiveSubmissionEnd: new Date(now + 86_400_000),
+    });
+    return repo;
+  }
+
   private seedDefaultSeasons(): void {
     const now = new Date();
     // Default active season 2025–2026

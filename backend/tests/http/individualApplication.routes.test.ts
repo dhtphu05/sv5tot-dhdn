@@ -40,7 +40,7 @@ describe('Backend V2: Individual Application HTTP Contract & Security Tests', ()
     fakeResetRepo = new FakePasswordResetRepository();
     fakeInstRepo = new FakeInstitutionRepository();
     fakeUnitRepo = new FakeSchoolReviewUnitRepository();
-    fakeSeasonRepo = new FakeSeasonRepository();
+    fakeSeasonRepo = await FakeSeasonRepository.withOpenSubmissions();
     fakeCriteriaRepo = new FakeCriteriaRepository();
     fakeAppRepo = new FakeIndividualApplicationRepository();
 

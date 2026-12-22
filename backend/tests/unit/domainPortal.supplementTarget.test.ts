@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assertPortalSupplementOpen } from '../../src/modules/domainPortal/domainPortal.submission';
+import { mergePortalSupplementRequests, schoolRecordForDisplay, schoolRequestsForDisplay, syncWaitingSchoolCopies,
+  syncWaitingSchoolSummary } from '../../src/modules/domainPortal/domainPortal.individual.sync';
+import { mergeSavedSchoolSupplementRequests } from '../../src/modules/domainPortal/domainPortal.schoolSupplementSync';
+import { portalState } from '../../src/modules/domainPortal/domainPortal.state';
+import { recallSchoolSupplement } from '../../src/modules/schoolReviews/schoolSupplementRecall';
 import { deadlineFields, requestAliases, recordSupplement, selectSupplement } from '../../src/modules/domainPortal/domainPortal.supplementTarget';
 
 const target = { id: 'canon', criterionId: 'academic', requirementId: 'academic-gpa', declarationId: 'decl-1',
@@ -9,6 +14,159 @@ const old = { ...target, id: 'sup-req-1797438456789' };
 const db = { id: 'canon', status: 'OPEN', requestReason: target.message, stage: 'SCHOOL',
   criterionOrReqCode: target.requirementId, targetDeclarationId: 'APP__decl-1', requestedAt: new Date(1797438456700),
   deadlineAt: new Date('2099-12-22T16:59:00Z'), responses: [] };
+
+test('hydration and stale workspace saves cannot revive uniquely answered school request copies', () => {
+  const replies = [{ id: 'reply', attachedEvidenceIds: ['new-file'] }];
+  for (const staffStatus of ['closed', 'resumed_review', 'student_returned']) {
+    const done = { ...old, status: 'completed', staffStatus, responses: replies, note: 'saved' };
+    const hydrated = mergePortalSupplementRequests([done, target], [target], [db]);
+    const saved = mergeSavedSchoolSupplementRequests([old, target], hydrated, [old, target]);
+    assert.deepEqual(saved.find(r => r.id === old.id), done);
+    const copy = saved.find(r => r.id === target.id);
+    assert.equal(copy?.status, 'completed');
+    assert.equal(copy?.staffStatus, 'closed');
+    assert.deepEqual(mergePortalSupplementRequests(hydrated, [target], [db]), hydrated);
+  }
+});
+
+test('a cancelled canonical row retires its waiting copy without discarding portal history', () => {
+  const cancelled = { ...target, status: 'completed', staffStatus: 'closed', resolutionStatus: 'CANCELLED', responses: [] };
+  const replies = [{ id: 'real-reply' }];
+  const hydrated = mergePortalSupplementRequests(
+    [old, { ...target, responses: replies }], [cancelled], [{ ...db, status: 'CANCELLED' }]
+  );
+  const saved = mergeSavedSchoolSupplementRequests([], hydrated, [old, target]);
+  assert.equal(saved.length, 2);
+  for (const r of saved) {
+    assert.equal(r.status, 'completed');
+    assert.equal(r.staffStatus, 'closed');
+    assert.equal(r.resolutionStatus, 'CANCELLED');
+  }
+  assert.deepEqual(saved.find(r => r.id === target.id)?.responses, replies);
+});
+
+test('a canonical student return remains available to review exactly once', () => {
+  const returned = { ...target, status: 'completed', staffStatus: 'student_returned', responses: [{ id: 'new' }] };
+  const hydrated = mergePortalSupplementRequests(
+    [old, target], [returned], [{ ...db, status: 'RESUBMITTED', responses: returned.responses }]
+  );
+  assert.deepEqual(hydrated.filter(r => r.staffStatus === 'student_returned'), [returned]);
+  assert.equal(hydrated.some(r => r.status === 'active'), false);
+});
+
+test('a stale staff save cannot overwrite a cancellation or clear an existing response', () => {
+  const cancelled = { ...target, status: 'completed', staffStatus: 'closed',
+    resolutionStatus: 'CANCELLED', responses: [{ id: 'reply' }], resolutionNote: 'staff note' };
+  const stale = { ...target, resolutionStatus: 'CANCELLED', responses: [] };
+  const requests = mergeSavedSchoolSupplementRequests([target], [cancelled], [stale]);
+  assert.deepEqual(requests, [cancelled]);
+});
+
+test('completed/waiting copies cannot re-open a reviewed school request upon repeated saves', () => {
+  const stale = { ...target, status: 'completed', staffStatus: 'waiting_student', studentExplanation: 'sent',
+    responses: [] };
+  const reviewed = { ...old, status: 'completed', staffStatus: 'resumed_review' };
+  const hydrated = mergePortalSupplementRequests([stale, reviewed], [{ ...target, responses: [] }], [db]);
+  const put = mergeSavedSchoolSupplementRequests([target], hydrated, [stale, old]);
+  assert.deepEqual(mergeSavedSchoolSupplementRequests([old], [stale, old], put), put);
+  assert.deepEqual(put.find(r => r.id === target.id), { ...stale, staffStatus: 'closed' });
+  const reply = { ...stale, responses: [{ id: 'saved-response', attachedEvidenceIds: ['uploaded'] }] };
+  const returned = mergePortalSupplementRequests([reply, reviewed], [{ ...target, responses: [] }], [db]);
+  assert.deepEqual(returned.find(r => r.id === target.id), { ...reply, staffStatus: 'student_returned' });
+  const cancelled = { ...target, status: 'completed', staffStatus: 'closed', resolutionStatus: 'CANCELLED' };
+  const reverse = mergePortalSupplementRequests(
+    [{ ...old, status: 'completed' }], [cancelled], [{ ...db, status: 'CANCELLED' }]
+  );
+  assert.equal(reverse.some(r => r.staffStatus === 'waiting_student'), false);
+});
+
+test('one active alias pair counts once while both original IDs can still submit', () => {
+  const newer = { ...target, id: 'new' };
+  const sources = [db, { ...db, id: newer.id, requestedAt: new Date(1797438556700) }];
+  const hydrated = mergePortalSupplementRequests([old], [target, newer], sources);
+  for (const id of [old.id, target.id]) {
+    assert.equal(selectSupplement(id, hydrated, sources, 'SCHOOL').dbId, db.id);
+  }
+  const workspace = schoolRequestsForDisplay(hydrated);
+  assert.deepEqual(workspace.map(r => r.id), [target.id, newer.id]);
+  const saved = mergeSavedSchoolSupplementRequests([old], hydrated, [old, target]);
+  assert.deepEqual(schoolRequestsForDisplay(saved), workspace);
+  const ambiguous = mergePortalSupplementRequests(hydrated, [target, newer], [db, { ...db, id: newer.id }]);
+  assert.equal(schoolRequestsForDisplay(ambiguous).length, 3);
+  assert.equal(schoolRequestsForDisplay([old, { ...target, legacyRequestId: old.id }]).length, 2);
+});
+
+test('hydration touches only visible waiting staff copies, never adding hidden returns or overwriting notes', () => {
+  const completed = { ...old, status: 'completed', staffStatus: 'student_returned', studentExplanation: 'saved' };
+  const hidden = { ...completed, id: 'student-only' };
+  const unrelated = { ...target, id: 'unrelated', note: 'staff-only' };
+  const stale = { ...target, status: 'completed', staffStatus: 'waiting_student', note: 'latest note' };
+  const hydrated = mergePortalSupplementRequests([completed, hidden], [target], [db]);
+  const visible = syncWaitingSchoolCopies([stale, unrelated], hydrated, [db]);
+  assert.deepEqual(visible, [{ ...stale, staffStatus: 'closed' }, unrelated]);
+  const summary = { activeStatus: 'waiting_student', latestRequest: stale, requestCount: 2 };
+  assert.equal(syncWaitingSchoolSummary(summary, [stale, unrelated], visible).latestRequest.id, unrelated.id);
+  assert.equal(syncWaitingSchoolSummary(summary, [stale], visible.slice(0, 1)).activeStatus, null);
+  assert.equal(syncWaitingSchoolSummary(summary, [stale], [visible[0], { id: 'open', status: 'active' }]).activeStatus,
+    'waiting_student');
+  const reviewed = { ...old, status: 'completed', staffStatus: 'resumed_review', note: 'staff review' };
+  assert.deepEqual(syncWaitingSchoolCopies([reviewed], hydrated, [db]), [reviewed]);
+  assert.deepEqual(syncWaitingSchoolCopies([], hydrated, [db]), []);
+  const active = mergePortalSupplementRequests([old, hidden], [target], [db]);
+  const shown = syncWaitingSchoolCopies([old, unrelated], active, [db]);
+  assert.deepEqual(shown.map(r => r.id), [old.id, unrelated.id, target.id]);
+  assert.deepEqual(schoolRequestsForDisplay(shown).map(r => r.id), [unrelated.id, target.id]);
+  assert.equal(syncWaitingSchoolSummary({ ...summary, requestCount: 3 }, [old, unrelated], shown).requestCount, 2);
+  assert.equal(syncWaitingSchoolSummary(summary, [unrelated], [unrelated]), summary);
+});
+
+test('a displayed canonical request can be recalled while both IDs are retained for verification', async () => {
+  const applicationId = 'APP-TEST-ALIAS';
+  const source = { ...db, track: 'INDIVIDUAL', individualApplicationId: applicationId };
+  const detail: any = { id: applicationId, applicationCode: applicationId, currentReviewStage: 'SCHOOL_PRELIMINARY',
+    supplementRequests: [source] };
+  const requests = mergePortalSupplementRequests([old], [target], [source]);
+  const student = { applicationId, reviewStage: 'SCHOOL', supplementRequests: requests };
+  const staff = { applicationId, currentReviewStage: 'SCHOOL', studentApplication: student,
+    workspaceState: { supplementRequests: requests, reviewStage: 'SCHOOL' } };
+  portalState.studentApplications[applicationId] = student;
+  portalState.individualStaffRecords.push(staff);
+  try {
+    const resolve = async (id: string) => ({ ...source, id, status: 'CANCELLED' });
+    const repo: any = { resolveSupplementRequest: resolve, recordAuditEvent: async () => {} };
+    const view = schoolRecordForDisplay(staff);
+    assert.equal(view.workspaceState.supplementRequests.length, 1);
+    assert.equal(view.studentApplication.supplementRequests.length, 1);
+    const id = view.workspaceState.supplementRequests[0].id;
+    const result = await recallSchoolSupplement(repo, { userId: 'staff' } as any, detail, id);
+    assert.deepEqual(result.cancelledIds.sort(), [target.id, old.id]);
+    assert.ok(portalState.studentApplications[applicationId].supplementRequests.every(
+      (r: any) => r.resolutionStatus === 'CANCELLED'));
+  } finally {
+    delete portalState.studentApplications[applicationId];
+    portalState.individualStaffRecords = portalState.individualStaffRecords.filter(r => r.applicationId !== applicationId);
+  }
+});
+
+test('a closed legacy request never masks distinct, ambiguous or unverified open requests', () => {
+  const done = { ...old, status: 'completed', staffStatus: 'closed' };
+  for (const sources of [
+    [], [db, { ...db, id: 'second' }], [{ ...db, stage: 'CITY' }],
+    [{ ...db, requestedAt: new Date(1797438556700) }], [{ ...db, requestReason: 'other' }],
+    [{ ...db, targetDeclarationId: 'APP__decl-2' }], [{ ...db, responses: [{ id: 'reply' }] }],
+    [{ ...db, targetDeclarationId: 'APP__other__decl-1' }], [{ ...db, targetEvidenceLinkId: 'other-file' }],
+  ]) {
+    assert.deepEqual(mergePortalSupplementRequests([done], [target], sources), [done, target]);
+  }
+  const reissued = { ...db, id: 'new', requestedAt: new Date(1797438556700) };
+  const newer = { ...target, id: reissued.id };
+  const hydrated = mergePortalSupplementRequests([done], [target, newer], [db, reissued]);
+  assert.deepEqual(hydrated.find(r => r.id === newer.id), newer);
+  assert.equal(selectSupplement(newer.id, hydrated, [db, reissued], 'SCHOOL').dbId, newer.id);
+  for (const ambiguous of [{ ...done, id: 'sup-req-1797438456788' }, old]) {
+    assert.equal(mergePortalSupplementRequests([done, ambiguous], [target], [db]).at(-1)?.status, 'active');
+  }
+});
 
 test('use the official deadline for a unique legacy copy and require an explicit id', () => {
   assert.deepEqual(deadlineFields(db.deadlineAt), {deadlineAt:'2099-12-22T16:59:00.000Z', deadline:'22/12/2099 · 23:59'});
@@ -46,4 +204,24 @@ test('transaction checks the deadline and active status and stores only newly se
   await assert.rejects(()=>recordSupplement(tx,info));
   tx.supplementRequest.findFirst=async()=>({...dbReq,deadlineAt:new Date('2001-01-01')});
   await assert.rejects(()=>recordSupplement(tx,info), /hết hạn/);
+});
+
+test('a school decision kept only in the workspace prevents a stale waiting row from returning', () => {
+  const done = { ...old, status: 'completed', staffStatus: 'resumed_review' };
+  const stale = { ...target, status: 'completed', staffStatus: 'waiting_student' };
+  for (const saved of [[stale], [stale, old]]) {
+    const hydrated = mergePortalSupplementRequests(saved, [target], [db], [done, { ...old, id: 'other' }]);
+    assert.equal(hydrated.find(r => r.id === target.id)?.staffStatus, 'closed');
+    assert.equal(hydrated.some(r => r.id === 'other'), false);
+    const merged = mergeSavedSchoolSupplementRequests([target, old], hydrated, [done]);
+    assert.ok(merged.every(r => r.staffStatus !== 'waiting_student'));
+  }
+});
+
+test('a separate school request 4.6s later never consumes or blocks the official student response', () => {
+  const separate = { ...old, id: 'sup-req-' + (db.requestedAt.getTime() + 4600) };
+  for (const row of [separate, { ...separate, status: 'completed', staffStatus: 'closed' }]) {
+    const result = selectSupplement(target.id, [row, target], [db], 'SCHOOL');
+    assert.deepEqual([...result.ids], [target.id]);
+  }
 });

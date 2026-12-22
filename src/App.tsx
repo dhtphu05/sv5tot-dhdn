@@ -408,6 +408,8 @@ export default function App() {
     activeCommitteeScenarioId,
     activeSchoolScenarioId,
     selectedStaffAppId,
+    schoolQueueStatus,
+    schoolReviewStatus,
     initialHeroOfficerBundle,
     staffApplications,
     setStaffApplications,
@@ -1601,6 +1603,8 @@ export default function App() {
         staffRouteId={staffRouteId}
         setStaffRouteId={setStaffRouteId}
         selectedStaffAppId={selectedStaffAppId}
+        schoolQueueStatus={schoolQueueStatus}
+        schoolReviewStatus={schoolReviewStatus}
         scenarioResetKey={scenarioResetKey}
         prototypeScenarioId={prototypeScenarioId}
         activeOfficerScenarioId={activeOfficerScenarioId}

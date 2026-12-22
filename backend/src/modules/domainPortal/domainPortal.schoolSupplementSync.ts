@@ -1,3 +1,9 @@
+export function submittedApplication(application?: Record<string, unknown>) {
+  if (!application || !('pendingRevision' in application)) return application;
+  const { pendingRevision: _pendingRevision, ...submitted } = application;
+  return submitted;
+}
+
 // Portal snapshots include legacy requests alongside canonical school requests.
 type PortalRequest = Record<string, unknown> & { id: string };
 
@@ -41,7 +47,13 @@ export function mergeSavedSchoolSupplementRequests(
     for (const request of list.filter(isPortalRequest)) {
       const saved = requests.get(request.id);
       if (!saved || lifecycleRank(request) >= lifecycleRank(saved)) {
-        requests.set(request.id, { ...saved, ...request });
+        const keepReplies = Array.isArray(saved?.responses) && saved.responses.length &&
+          Array.isArray(request.responses) && !request.responses.length;
+        requests.set(request.id, {
+          ...saved, ...request,
+          ...(keepReplies && { responses: saved.responses }),
+          ...(request.resolutionStatus === 'CANCELLED' && { status: 'completed', staffStatus: 'closed' }),
+        });
       }
     }
   }

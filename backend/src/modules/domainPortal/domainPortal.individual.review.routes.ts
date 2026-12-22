@@ -22,9 +22,12 @@ import {
 import {
   collectCriterionDeclarations,
   ensureAllSubmittedApplicationsHaveStaffRecords,
+  schoolRecordForDisplay,
+  schoolRequestsForDisplay,
 } from './domainPortal.individual.sync';
 import { assertNoPortalSubmission } from './domainPortal.submission';
 import {
+  submittedApplication,
   mergeSavedSchoolSupplementRequests,
   mergeSchoolReviewStudentApplication,
 } from './domainPortal.schoolSupplementSync';
@@ -75,12 +78,6 @@ function projectCityQueueRow(row: (typeof portalState.individualStaffRecords)[nu
   };
 }
 
-function submittedApplication(application?: Record<string, unknown>) {
-  if (!application || !('pendingRevision' in application)) return application;
-  const { pendingRevision: _pendingRevision, ...submitted } = application;
-  return submitted;
-}
-
 export function registerIndividualReviewPortalRoutes(router: Router): void {
   router.get('/individual/applications', asyncHandler(async (req: Request, res: Response) => {
     const cityQueue = req.query.view === 'city-queue';
@@ -106,10 +103,10 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
           (!isLegacyMockOrTestAppId(r?.applicationId) && !isNonUdnInstitutionRecord(r))
       )
       .map((record) => {
-        const row = cityQueue ? projectCityQueueRow(record) : {
+        const row = cityQueue ? projectCityQueueRow(record) : schoolRecordForDisplay({
           ...record,
           studentApplication: submittedApplication(portalState.studentApplications[record.applicationId]),
-        };
+        });
         return {
           ...row,
           officialSchoolForwarding: unavailable ? null : lookup?.(record.applicationId, record.schoolReviewUnitId),
@@ -140,20 +137,43 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
     }
     res.status(200).json({
       success: true,
-      data: {
+      data: schoolRecordForDisplay({
         ...record,
         schoolPreliminaryStatus:
           record.schoolPreliminaryStatus === 'school_not_submitted'
             ? 'pending_intake'
             : record.schoolPreliminaryStatus || 'pending_intake',
         studentApplication: submittedApplication(portalState.studentApplications[record.applicationId]),
-      },
+      }),
     });
   });
 
   router.get('/school-review/applications', (req: Request, res: Response): void => {
+    const summary = req.query.view === 'summary';
+    let unitId = req.query.unitId as string | undefined;
+    if (summary) {
+      res.set('Cache-Control', 'private, no-store');
+      const authHeader = req.headers.authorization;
+      const session = authHeader?.startsWith('Bearer ')
+        ? portalState.sessions.get(authHeader.slice('Bearer '.length).trim())
+        : undefined;
+      if (!session?.authenticated) {
+        res.status(401).json({ success: false, error: 'Cần đăng nhập để xem hồ sơ sơ tuyển.' });
+        return;
+      }
+      const sessionUnitId = session.user.unitId;
+      if (
+        session.user.role !== 'SCHOOL_OFFICER' ||
+        !sessionUnitId ||
+        (unitId !== undefined && unitId !== sessionUnitId)
+      ) {
+        res.status(403).json({ success: false, error: 'Bạn không có quyền xem hồ sơ sơ tuyển của đơn vị này.' });
+        return;
+      }
+      unitId = sessionUnitId;
+    }
+
     ensureAllSubmittedApplicationsHaveStaffRecords();
-    const unitId = req.query.unitId as string | undefined;
     const list = (
       unitId
         ? portalState.individualStaffRecords.filter((r) => r.schoolReviewUnitId === unitId)
@@ -164,14 +184,27 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
           isTestRuntime() ||
           (!isLegacyMockOrTestAppId(r?.applicationId) && !isNonUdnInstitutionRecord(r))
       )
-      .map((r) => ({
-        ...r,
-        schoolPreliminaryStatus:
+      .map((r) => {
+        const schoolPreliminaryStatus =
           r.schoolPreliminaryStatus === 'school_not_submitted'
             ? 'pending_intake'
-            : r.schoolPreliminaryStatus || 'pending_intake',
-        studentApplication: submittedApplication(portalState.studentApplications[r.applicationId]),
-      }));
+            : r.schoolPreliminaryStatus || 'pending_intake';
+        if (summary) {
+          const {
+            studentApplication: _studentApplication,
+            criteria: _criteria,
+            otherAchievements: _otherAchievements,
+            applicantProfileSnapshot: _applicantProfileSnapshot,
+            ...row
+          } = r;
+          return schoolRecordForDisplay({ ...row, schoolPreliminaryStatus });
+        }
+        return schoolRecordForDisplay({
+          ...r,
+          schoolPreliminaryStatus,
+          studentApplication: submittedApplication(portalState.studentApplications[r.applicationId]),
+        });
+      });
     res.status(200).json({ success: true, count: list.length, data: list });
   });
 
@@ -228,19 +261,20 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
     if (req.query.view === 'city-queue' && !authorizeCityQueueRequest(req, res)) return;
     const { id } = req.params;
     const record = portalState.individualStaffRecords.find((r) => r.applicationId === id);
-    const studentApplication = portalState.studentApplications[id];
+    const studentApplication = submittedApplication(portalState.studentApplications[id] || record?.studentApplication);
     if (!record && !studentApplication) {
       res.status(404).json({ success: false, error: `Không tìm thấy hồ sơ ${id}` });
       return;
     }
+    const view = record && schoolRecordForDisplay({ ...record, studentApplication });
     res.status(200).json({
       success: true,
       data: {
         applicationId: id,
-        workspace: record?.workspaceState || null,
-        workspaceState: record?.workspaceState || null,
-        studentApplication: submittedApplication(studentApplication) || null,
-        record: record ? { ...record, studentApplication: submittedApplication(record.studentApplication) } : null,
+        workspace: view?.workspaceState || null,
+        workspaceState: view?.workspaceState || null,
+        studentApplication: view?.studentApplication || studentApplication || null,
+        record: view || null,
       },
     });
   });
@@ -359,7 +393,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
 
       const completedMap = workspaceState?.criterionCompletedMap || {};
       const conclusionsMap = workspaceState?.criterionConclusions || {};
-      const requests = schoolRequests ?? (
+      const requests = schoolRequests ? schoolRequestsForDisplay(schoolRequests) : (
         Array.isArray(workspaceState?.supplementRequests) ? workspaceState.supplementRequests : []
       );
       const activeWaitingSupps = requests.filter(
@@ -650,7 +684,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
           `Cập nhật tiến độ xét duyệt hồ sơ (${completedCount}/5 tiêu chí)`,
       });
 
-      res.status(200).json({ success: true, data: updated });
+      res.status(200).json({ success: true, data: schoolRecordForDisplay(updated) });
     }
   );
 

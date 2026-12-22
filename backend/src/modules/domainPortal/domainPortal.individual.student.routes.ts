@@ -27,6 +27,8 @@ import {
   syncStaffRecordFromStudentApplication,
   collectAddedEvidenceForScope,
   mergePortalSupplementRequests,
+  schoolRequestsForDisplay,
+  schoolRecordForDisplay,
 } from './domainPortal.individual.sync';
 import { dbManager } from '../../shared/database/prismaClient';
 import { ApiError } from '../../shared/errors/apiError';
@@ -247,7 +249,7 @@ export function registerIndividualStudentPortalRoutes(
 
         if (Array.isArray(dbSups) && dbSups.length > 0) {
           app.supplementRequests = studentRequestsForDisplay(
-            mergePortalSupplementRequests(app.supplementRequests, relationalSupplementRequests(app, dbSups)), dbSups
+            mergePortalSupplementRequests(app.supplementRequests, relationalSupplementRequests(app, dbSups), dbSups), dbSups
           );
           if (app.supplementRequests.some((request: Record<string, any>) => request.status === 'active')) {
             app.status = 'supplement_required';
@@ -1015,7 +1017,7 @@ export function registerIndividualStudentPortalRoutes(
       include: { responses: true },
       orderBy: { requestedAt: 'desc' },
     }) : [];
-    const requests = mergePortalSupplementRequests(savedRequests, relationalSupplementRequests(existing, sources));
+    const requests = mergePortalSupplementRequests(savedRequests, relationalSupplementRequests(existing, sources), sources);
     const { ids: selectedIds, dbId, target } = selectSupplement(requestId, requests, sources, stage);
     if (isNeonDbSyncEnabled() && !dbId && !staffRequests.some((r: any) => r.id === requestId && isWaiting(r))) {
       throw ApiError.conflict('Không tìm thấy yêu cầu còn mở. Vui lòng tải lại hồ sơ.', 'SUPPLEMENT_NOT_OPEN');
@@ -1306,7 +1308,7 @@ export function registerIndividualStudentPortalRoutes(
       supplementSummary: {
         ...(current.supplementSummary || {}),
         requestCount:
-          nextWsSupplementRequests.length ||
+          schoolRequestsForDisplay(nextWsSupplementRequests).length ||
           current.supplementSummary?.requestCount ||
           1,
         activeStatus: waiting ? 'waiting_student' : 'student_returned',
@@ -1348,7 +1350,7 @@ export function registerIndividualStudentPortalRoutes(
     });
 
     res.status(200).json({
-      success: true, confirmedRequestId: requestId, data: updated,
+      success: true, confirmedRequestId: requestId, data: schoolRecordForDisplay(updated),
       application: {
         ...stuApp, draftEvidenceIds: draftEvidenceIds(stuApp),
         supplementRequests: studentRequestsForDisplay(normalizedStuSupps, sources),

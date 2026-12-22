@@ -7,9 +7,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Router, Request, RequestHandler, Response } from 'express';
+import type { SeasonService } from '../seasons/season.service';
 import { ApiError } from '../../shared/errors/apiError';
 import { asyncHandler } from '../../shared/http/asyncHandler';
 import { dbManager } from '../../shared/database/prismaClient';
+import {
+  assertPortalSubmissionOpen,
+  assertPortalSupplementOpen,
+  portalSubmissionHandler,
+  requirePortalApplicant,
+} from './domainPortal.submission';
 import { MAX_EVIDENCE_SIZE_BYTES, r2StorageClient } from '../../shared/storage/r2StorageClient';
 import {
   ALLOWED_EXTENSIONS,
@@ -26,6 +33,7 @@ import {
   isNeonDbSyncEnabled,
   hydrateEvidenceRecordFromNeonDb,
   persistEvidenceRecordToNeonDb,
+  persistPortalSubmission,
   deleteEvidenceRecordFromNeonDb,
 } from './domainPortal.dbSync';
 
@@ -43,10 +51,128 @@ const EXT_TO_MIME: Record<string, string> = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 };
 
+const collectiveSubmissionStates = new Set(['city_unassigned', 'city_supplement_returned']);
+const whiteBirdSubmissionStates = new Set(['submitted', 'supplement_returned']);
+
+function assertWhiteBirdReady(application: Record<string, any>): void {
+  const { category, requirements = {} } = application;
+  const { wb01, wb02, wb03 } = requirements;
+  const filled = (value: unknown) => typeof value === 'string' && value.trim().length > 0;
+  const hasEvidence = (items: unknown) => Array.isArray(items) && items.length > 0;
+  const isOfficerNomination = category === 'TRUYEN_LUA';
+  const hasReport = isOfficerNomination
+    ? (Array.isArray(wb02?.officerTerms) && wb02.officerTerms.length > 0) ||
+      filled(wb02?.solutionAndExecution) || filled(wb02?.contextAndObjectives)
+    : filled(wb02?.solutionAndExecution) && filled(wb02?.impactAndResults);
+  if (!['UOM_MAM', 'TRUYEN_LUA', 'SANG_TAO'].includes(category) ||
+      !filled(wb01?.nominatingUnitName) || !filled(wb01?.endorsementSummary) || !hasEvidence(wb01?.evidenceFiles) ||
+      !filled(wb02?.reportTitle) || !hasReport || wb02?.commitmentConfirmed !== true || !hasEvidence(wb02?.evidenceFiles) ||
+      (category !== 'UOM_MAM' && (!hasEvidence(wb03?.evidenceFiles) || (!isOfficerNomination && !filled(wb03?.awardOrRecognitionSummary))))) {
+    throw ApiError.badRequest('Hồ sơ Cánh chim trắng chưa đủ thành phần bắt buộc.', 'WHITE_BIRD_APPLICATION_INCOMPLETE');
+  }
+}
+
 export function registerCollectiveAndEvidencePortalRoutes(
   router: Router,
-  deps: { authenticate: RequestHandler }
+  deps: { seasonService: SeasonService; authenticate: RequestHandler }
 ): void {
+  const registerDossierSave = (track: 'COLLECTIVE' | 'WHITE_BIRD') => {
+    const isWhiteBird = track === 'WHITE_BIRD';
+    const path = isWhiteBird ? '/white-bird/applications/:id' : '/collective/applications/:id';
+    const states = isWhiteBird ? whiteBirdSubmissionStates : collectiveSubmissionStates;
+    const getRecords = () => isWhiteBird ? portalState.whiteBirdApplications : portalState.collectiveApplications;
+    router.put(path, deps.authenticate, portalSubmissionHandler(track, async (req, res) => {
+      const { id } = req.params;
+      const incoming = req.body?.application || req.body;
+      if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+        throw ApiError.badRequest('Dữ liệu hồ sơ không hợp lệ.', 'INVALID_APPLICATION_PAYLOAD');
+      }
+
+      const existing = getRecords().find((record) => record.id === id);
+      const actor = req.actor!;
+      const applicantRole = isWhiteBird || actor.activeRole === 'STUDENT' ? 'STUDENT' : 'COLLECTIVE_PREPARER';
+      const isApplicant = actor.activeRole === applicantRole;
+      const isSubmission = req.body?.submission === true ||
+        (states.has(incoming.status) && (isApplicant || incoming.status !== existing?.status) &&
+         (!existing || ['draft', 'returned_for_correction', 'supplement_requested', 'city_supplement_pending'].includes(existing.status)));
+      if (isApplicant || isSubmission) {
+        const ownerEmail = existing?.preparedByUserEmail || incoming.preparedByUserEmail;
+        const ownerId = existing?.preparedByUserId || incoming.preparedByUserId;
+        requirePortalApplicant(req, applicantRole, ownerEmail, ownerId);
+      }
+      if (!isApplicant && !['ADMIN', 'CITY_OFFICER', 'CITY_MANAGER', 'CITY_COMMITTEE'].includes(actor.activeRole)) {
+        throw ApiError.forbidden('Bạn không có quyền cập nhật hồ sơ này.');
+      }
+
+      const timestamp = new Date().toISOString();
+      const merged = { ...existing, ...incoming, id, updatedAt: timestamp };
+      if (isSubmission) {
+        if (existing && states.has(existing.status) && existing.status === merged.status) {
+          res.status(200).json({ success: true, data: existing });
+          return;
+        }
+        const isSupplement = isWhiteBird
+          ? existing?.status === 'supplement_requested'
+          : existing?.status === 'city_supplement_pending';
+        const validState = isSupplement || !existing || existing.status === 'draft' ||
+          (!isWhiteBird && existing.status === 'returned_for_correction');
+        const nextStatus = isWhiteBird
+          ? isSupplement ? 'supplement_returned' : 'submitted'
+          : isSupplement ? 'city_supplement_returned' : 'city_unassigned';
+        if (!validState || incoming.status !== nextStatus) {
+          throw ApiError.conflict('Trạng thái hồ sơ đã thay đổi. Vui lòng tải lại hồ sơ.', 'SUBMISSION_STATE_CHANGED');
+        }
+        if (isSupplement) {
+          assertPortalSupplementOpen(existing?.supplementDeadlineAt || existing?.supplementDeadline);
+          for (const request of existing?.supplementRequests || []) {
+            if (request.status === 'pending' || request.status === 'active') {
+              assertPortalSupplementOpen(request.deadlineAt || request.deadline);
+            }
+          }
+        } else {
+          const season = await assertPortalSubmissionOpen(deps.seasonService, track, existing?.seasonId);
+          merged.seasonId = season.id;
+          merged.academicYear = season.code.replace('-', '–');
+        }
+        if (isWhiteBird) assertWhiteBirdReady(merged);
+        else if (!merged.collectiveName || !merged.institutionName) {
+          throw ApiError.badRequest('Thông tin tập thể hoặc cơ sở đào tạo chưa đầy đủ.', 'COLLECTIVE_APPLICATION_INCOMPLETE');
+        }
+        merged.preparedByUserEmail = existing?.preparedByUserEmail || actor.email;
+        merged.preparedByUserId = existing?.preparedByUserId || actor.userId;
+        merged.submittedAt = existing?.submittedAt || timestamp;
+      } else if (isApplicant) {
+        if (existing && (merged.status !== existing.status ||
+            !['draft', 'returned_for_correction', 'supplement_requested', 'city_supplement_pending'].includes(existing.status))) {
+          throw ApiError.conflict('Phiên bản hồ sơ đã thay đổi. Vui lòng tải lại hồ sơ.', 'SUBMISSION_STATE_CHANGED');
+        }
+        if (!existing && merged.status !== 'draft') {
+          throw ApiError.conflict('Hồ sơ mới phải bắt đầu từ bản nháp.', 'SUBMISSION_STATE_CHANGED');
+        }
+        merged.preparedByUserEmail = existing?.preparedByUserEmail || actor.email;
+        merged.preparedByUserId = existing?.preparedByUserId || actor.userId;
+        const season = existing?.seasonId ? null : await deps.seasonService.getActiveSeason();
+        merged.seasonId = existing?.seasonId || season?.id;
+        if (season) merged.academicYear = season.code.replace('-', '–');
+      }
+
+      const publish = () => {
+        const records = getRecords();
+        const index = records.findIndex((record) => record.id === id);
+        if (index < 0) records.unshift(merged);
+        else records[index] = merged;
+      };
+      if (isSubmission || isNeonDbSyncEnabled()) {
+        await persistPortalSubmission([{ collection: isWhiteBird ? 'white_bird_application' : 'collective_application', key: id, payload: merged }], publish);
+      } else {
+        publish();
+        savePortalStateToDisk();
+      }
+      res.status(200).json({ success: true, data: merged });
+    }));
+  };
+  registerDossierSave('COLLECTIVE');
+  registerDossierSave('WHITE_BIRD');
   // =========================================================================
   // 3. COLLECTIVE & WHITE BIRD APPLICATIONS LIFECYCLE
   // =========================================================================
@@ -56,25 +182,6 @@ export function registerCollectiveAndEvidencePortalRoutes(
       count: portalState.whiteBirdApplications.length,
       data: portalState.whiteBirdApplications,
     });
-  });
-
-  router.put('/white-bird/applications/:id', (req: Request, res: Response): void => {
-    const { id } = req.params;
-    const incoming = (req.body?.application || req.body || {}) as Record<string, any>;
-    const idx = portalState.whiteBirdApplications.findIndex((w) => w.id === id);
-    const merged: Record<string, any> = {
-      ...(idx >= 0 ? portalState.whiteBirdApplications[idx] : {}),
-      ...incoming,
-      id,
-      updatedAt: incoming.updatedAt || new Date().toISOString(),
-    };
-    if (idx >= 0) {
-      portalState.whiteBirdApplications[idx] = merged;
-    } else {
-      portalState.whiteBirdApplications.unshift(merged);
-    }
-    savePortalStateToDisk();
-    res.status(200).json({ success: true, data: merged });
   });
 
   router.get('/collective/applications', (_req: Request, res: Response): void => {
@@ -96,25 +203,6 @@ export function registerCollectiveAndEvidencePortalRoutes(
       return;
     }
     res.status(200).json({ success: true, data: app });
-  });
-
-  router.put('/collective/applications/:id', (req: Request, res: Response): void => {
-    const { id } = req.params;
-    const incoming = (req.body?.application || req.body || {}) as Record<string, any>;
-    const idx = portalState.collectiveApplications.findIndex((c) => c.id === id);
-    const merged: Record<string, any> = {
-      ...(idx >= 0 ? portalState.collectiveApplications[idx] : {}),
-      ...incoming,
-      id,
-      updatedAt: incoming.updatedAt || new Date().toISOString(),
-    };
-    if (idx >= 0) {
-      portalState.collectiveApplications[idx] = merged;
-    } else {
-      portalState.collectiveApplications.unshift(merged);
-    }
-    savePortalStateToDisk();
-    res.status(200).json({ success: true, data: merged });
   });
 
   router.post('/collective/applications', (req: Request, res: Response): void => {
@@ -273,36 +361,43 @@ export function registerCollectiveAndEvidencePortalRoutes(
     }
   );
 
-  router.post('/collective/applications/:id/submit', (req: Request, res: Response): void => {
+  router.post('/collective/applications/:id/submit', deps.authenticate, portalSubmissionHandler('COLLECTIVE', async (req, res) => {
     const { id } = req.params;
-    const app = portalState.collectiveApplications.find((c) => c.id === id);
-    if (!app) {
-      res.status(404).json({ success: false, error: 'Không tìm thấy hồ sơ tập thể' });
+    const app = portalState.collectiveApplications.find((record) => record.id === id);
+    if (!app) throw ApiError.notFound('hồ sơ tập thể', 'COLLECTIVE_NOT_FOUND');
+    const actor = requirePortalApplicant(req, req.actor?.activeRole === 'STUDENT' ? 'STUDENT' : 'COLLECTIVE_PREPARER', app.preparedByUserEmail, app.preparedByUserId);
+    if (app.status === 'city_unassigned') {
+      res.status(200).json({ success: true, data: app });
       return;
     }
-
-    app.status = 'city_unassigned';
-    app.submittedAt = new Date().toISOString();
-    app.updatedAt = new Date().toISOString();
-
-    const actor = resolveSessionActor(req);
+    if (app.status !== 'draft' && app.status !== 'returned_for_correction') {
+      throw ApiError.conflict('Trạng thái hồ sơ không cho phép nộp.', 'SUBMISSION_STATE_CHANGED');
+    }
+    if (!app.collectiveName || !app.institutionName) {
+      throw ApiError.badRequest('Thông tin tập thể hoặc cơ sở đào tạo chưa đầy đủ.', 'COLLECTIVE_APPLICATION_INCOMPLETE');
+    }
+    const season = await assertPortalSubmissionOpen(deps.seasonService, 'COLLECTIVE', app.seasonId);
+    const timestamp = new Date().toISOString();
+    const submitted = { ...app, seasonId: season.id, status: 'city_unassigned', submittedAt: app.submittedAt || timestamp, updatedAt: timestamp };
+    await persistPortalSubmission([{ collection: 'collective_application', key: id, payload: submitted }], () => {
+      portalState.collectiveApplications = portalState.collectiveApplications.map((record) => record.id === id ? submitted : record);
+    });
     appendPortalAuditLog({
       track: 'COLLECTIVE',
       applicationId: id,
       action: 'SUBMIT_COLLECTIVE_TO_CITY',
-      actorId: actor.id,
-      actorName: actor.name,
-      actorRole: actor.role,
+      actorId: actor.userId,
+      actorName: actor.fullName,
+      actorRole: actor.activeRole,
       details: 'Nộp trực tiếp hồ sơ tập thể lên Hội Sinh viên Đại học Đà Nẵng',
     });
-
     res.status(200).json({
       success: true,
       message: 'Đã nộp hồ sơ tập thể trực tiếp lên Hội Sinh viên Đại học Đà Nẵng.',
       destination: 'Hội Sinh viên Việt Nam Đại học Đà Nẵng',
-      data: app,
+      data: submitted,
     });
-  });
+  }));
 
   router.post(
     '/collective/applications/:id/assign',
@@ -475,45 +570,57 @@ export function registerCollectiveAndEvidencePortalRoutes(
     }
   );
 
-  router.post('/collective/applications/:id/supplement', (req: Request, res: Response): void => {
-    const app = portalState.collectiveApplications.find((c) => c.id === req.params.id);
-    if (!app) {
-      res.status(404).json({ success: false, error: 'Không tìm thấy hồ sơ tập thể' });
-      return;
+  router.post('/collective/applications/:id/supplement', deps.authenticate, portalSubmissionHandler('COLLECTIVE', async (req, res) => {
+    const app = portalState.collectiveApplications.find((record) => record.id === req.params.id);
+    if (!app) throw ApiError.notFound('hồ sơ tập thể', 'COLLECTIVE_NOT_FOUND');
+    const actor = requirePortalApplicant(req, req.actor?.activeRole === 'STUDENT' ? 'STUDENT' : 'COLLECTIVE_PREPARER', app.preparedByUserEmail, app.preparedByUserId);
+    const { requirementId, files, notes } = req.body || {};
+    const key = String(requirementId || '').toLowerCase();
+    if (!['tt01', 'tt02', 'tt03', 'tt04'].includes(key)) {
+      throw ApiError.badRequest('Thiếu tiêu chuẩn bổ sung hợp lệ.', 'INVALID_SUPPLEMENT_REQUIREMENT');
     }
-    const { requirementId, files, notes } = (req.body || {}) as {
-      requirementId?: string;
-      files?: Array<Record<string, any>>;
-      notes?: string;
+    if (app.status !== 'city_supplement_pending') {
+      throw ApiError.conflict('Hồ sơ không có yêu cầu bổ sung đang mở.', 'SUPPLEMENT_NOT_OPEN');
+    }
+    const requests = app.supplementRequests || [];
+    const pending = requests.filter((request: Record<string, any>) =>
+      request.status === 'pending' && (!request.requirementId || request.requirementId.toLowerCase() === key)
+    );
+    if (pending.length === 0) {
+      throw ApiError.conflict('Tiêu chuẩn không có yêu cầu bổ sung đang mở.', 'SUPPLEMENT_NOT_OPEN');
+    }
+    for (const request of pending) assertPortalSupplementOpen(request.deadlineAt || request.deadline);
+    const timestamp = new Date().toISOString();
+    const nextRequests = requests.map((request: Record<string, any>) => pending.includes(request)
+      ? { ...request, status: 'returned', respondedAt: timestamp }
+      : request);
+    const savedFiles = app.requirements?.[key]?.evidenceFiles || [];
+    const evidenceFiles = Array.isArray(files)
+      ? Array.from(new Map([...savedFiles, ...files].map((file) => [file.id, file])).values())
+      : savedFiles;
+    const submitted = {
+      ...app,
+      requirements: { ...app.requirements, [key]: { ...app.requirements?.[key], evidenceFiles } },
+      supplementRequests: nextRequests,
+      status: nextRequests.some((request: Record<string, any>) => request.status === 'pending')
+        ? 'city_supplement_pending'
+        : 'city_supplement_returned',
+      updatedAt: timestamp,
     };
-    if (!requirementId) {
-      res.status(400).json({ success: false, error: 'Thiếu requirementId' });
-      return;
-    }
-
-    const key = requirementId.toLowerCase() as 'tt01' | 'tt02' | 'tt03' | 'tt04';
-    if (app.requirements[key] && Array.isArray(files)) {
-      app.requirements[key].evidenceFiles = [
-        ...(app.requirements[key].evidenceFiles || []),
-        ...files,
-      ];
-    }
-    app.status = 'city_supplement_returned';
-    app.updatedAt = new Date().toISOString();
-
-    const actor = resolveSessionActor(req);
+    await persistPortalSubmission([{ collection: 'collective_application', key: app.id, payload: submitted }], () => {
+      portalState.collectiveApplications = portalState.collectiveApplications.map((record) => record.id === app.id ? submitted : record);
+    });
     appendPortalAuditLog({
       track: 'COLLECTIVE',
       applicationId: app.id,
       action: 'SUBMIT_COLLECTIVE_SUPPLEMENT',
-      actorId: actor.id,
-      actorName: actor.name,
-      actorRole: actor.role,
+      actorId: actor.userId,
+      actorName: actor.fullName,
+      actorRole: actor.activeRole,
       details: `Nộp bổ sung cho tiêu chuẩn ${requirementId}: ${notes || ''}`,
     });
-
-    res.status(200).json({ success: true, data: app });
-  });
+    res.status(200).json({ success: true, data: submitted });
+  }));
 
   router.post(
     '/collective/applications/:id/review/complete',

@@ -16,6 +16,8 @@ import {
   isNonUdnInstitutionRecord,
   inferInstitutionIdFromName,
 } from './domainPortal.state';
+import { mergeSavedSchoolSupplementRequests } from './domainPortal.schoolSupplementSync';
+import { isWaiting, requestAliases } from './domainPortal.supplementTarget';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function collectCriterionDeclarations(crit: Record<string, any> | undefined): Record<string, any>[] {
@@ -270,7 +272,7 @@ export function syncStaffRecordFromStudentApplication(
       reviewedCriteriaCount: 0,
       totalCriteriaCount: 5,
       supplementSummary: {
-        requestCount: Array.isArray(app.supplementRequests) ? app.supplementRequests.length : 0,
+        requestCount: Array.isArray(app.supplementRequests) ? schoolRequestsForDisplay(app.supplementRequests).length : 0,
         activeStatus: null,
       },
       committeeSummary: null,
@@ -436,19 +438,116 @@ export function collectAddedEvidenceForScope(
   return { names, ids };
 }
 
+// Ephemeral proof from relational hydration. JSON clients cannot submit this key.
+const legacyRequestId = Symbol('legacyRequestId');
+type SupplementRow = Record<string, any> & { [legacyRequestId]?: string };
+
+export function schoolRequestsForDisplay<T extends SupplementRow>(rows: T[]): T[] {
+  const aliases = new Set(rows.map(r => r[legacyRequestId]).filter(Boolean));
+  return rows.filter(r => !aliases.has(r.id) || !isWaiting(r));
+}
+
+// Keep both IDs in server snapshots for older student forms and recall verification.
+export function schoolRecordForDisplay(record: Record<string, any>) {
+  if (record.currentReviewStage !== 'SCHOOL') return record;
+  const project = (copy: Record<string, any>) => Array.isArray(copy?.supplementRequests)
+    ? { ...copy, supplementRequests: schoolRequestsForDisplay(copy.supplementRequests) } : copy;
+  return {
+    ...record,
+    workspaceState: project(record.workspaceState),
+    studentApplication: project(record.studentApplication),
+  };
+}
+
+// A staff workspace can intentionally omit returned requests or have newer review
+// notes. Refresh only the lifecycle of an existing waiting copy in a proven pair.
+export function syncWaitingSchoolCopies(staff: SupplementRow[], hydrated: SupplementRow[], sources: SupplementRow[]) {
+  const result = new Map(staff.map(r => [r.id, r]));
+  if (result.size !== staff.length) return staff;
+  const byId = new Map(hydrated.map(r => [r.id, r]));
+  const copies = [...new Map([...hydrated, ...staff].map(r => [r.id, r])).values()];
+  for (const [legacyId, id] of requestAliases(copies, sources)) {
+    const canonical = byId.get(id);
+    if (!canonical || !byId.has(legacyId)) continue;
+    for (const key of [legacyId, id]) {
+      const current = result.get(key);
+      const next = byId.get(key);
+      if (!current || !next || current.staffStatus !== 'waiting_student' || current.resolutionStatus) continue;
+      if (next.status === 'completed' && next.staffStatus !== 'waiting_student') {
+        result.set(key, {
+          ...current, status: next.status, staffStatus: next.staffStatus,
+          ...(next.resolutionStatus && { resolutionStatus: next.resolutionStatus }),
+        });
+      }
+    }
+    if (canonical[legacyRequestId] === legacyId && result.get(legacyId)?.staffStatus === 'waiting_student') {
+      const current = result.get(id);
+      if (!current) result.set(id, canonical);
+      else if (isWaiting(current)) result.set(id, { ...current, [legacyRequestId]: legacyId });
+    }
+  }
+  return result.size !== staff.length || staff.some(r => result.get(r.id) !== r) ? [...result.values()] : staff;
+}
+
+export function syncWaitingSchoolSummary(summary: SupplementRow, previous: SupplementRow[], next: SupplementRow[]) {
+  if (!summary || previous === next) return summary;
+  const visible = schoolRequestsForDisplay(next);
+  const counted = visible.length < next.length ? { ...summary, requestCount: visible.length } : summary;
+  const id = summary.latestRequest?.id;
+  const wasWaiting = previous.some(r => r.id === id && r.staffStatus === 'waiting_student');
+  if (summary.activeStatus !== 'waiting_student' || !wasWaiting ||
+      visible.some(r => r.id === id && r.staffStatus === 'waiting_student')) return counted;
+  const latest = visible.find(r => r.staffStatus === 'waiting_student' || isWaiting(r))
+    || visible.find(r => r.staffStatus === 'student_returned');
+  return { ...counted, activeStatus: latest ? latest.staffStatus || 'waiting_student' : null, latestRequest: latest };
+}
+
 export function mergePortalSupplementRequests(
   portal: Record<string, any>[] = [],
-  relational: Record<string, any>[]
+  relational: Record<string, any>[],
+  sources: Record<string, any>[] = [],
+  staff: SupplementRow[] = []
 ): Record<string, any>[] {
-  const requests = new Map(portal.map((request) => [request.id, request]));
+  // A pre-migration staff decision may exist only under the local ID in the workspace.
+  const candidates = [...new Map([...portal, ...staff].map(row => [row.id, row])).values()];
+  const pairs = requestAliases(candidates, sources);
+  const decisions = staff.filter(row => pairs.has(row.id) && row.status === 'completed' &&
+    ['closed', 'student_returned', 'resumed_review'].includes(row.staffStatus));
+  const savedRows = decisions.length ? mergeSavedSchoolSupplementRequests([], portal, decisions) : portal;
+  const requests = new Map<string, SupplementRow>(savedRows.map((request) => [request.id, request]));
   for (const request of relational) {
-    const saved = requests.get(request.id);
-    const confirmedReturn = saved?.staffStatus === 'student_returned' || saved?.status === 'completed';
+    const { [legacyRequestId]: _previousAlias, ...saved } = requests.get(request.id) || {};
+    const confirmedReturn = saved.staffStatus === 'student_returned' ||
+      (saved.status === 'completed' && saved.staffStatus !== 'waiting_student');
     const alreadyReviewed = saved?.staffStatus === 'resumed_review' && request.staffStatus === 'student_returned';
     const keepLifecycle = (confirmedReturn && request.status === 'active') || alreadyReviewed;
-    requests.set(request.id, keepLifecycle
-      ? { ...request, ...saved, responses: request.responses ?? saved?.responses }
-      : { ...saved, ...request });
+    const merged = keepLifecycle ? { ...request, ...saved } : { ...saved, ...request };
+    const responses = request.responses?.length ? request.responses : saved.responses;
+    requests.set(request.id, responses?.length ? { ...merged, responses } : merged);
+  }
+
+  // Compare raw creation times before display formatting loses milliseconds. Keep both
+  // histories and the actual return for review, retiring only its waiting duplicate.
+  const byId = new Map(sources.map((source) => [source.id, source]));
+  for (const [legacyId, id] of pairs) {
+    const source = byId.get(id);
+    const legacy = requests.get(legacyId);
+    const canonical = requests.get(id);
+    if (!source || !legacy || !canonical || byId.has(legacyId)) continue;
+    if (source.status === 'OPEN' && source.responses?.length === 0 && isWaiting(canonical)) {
+      if (legacy.status === 'completed' && ['closed', 'resumed_review', 'student_returned'].includes(legacy.staffStatus)) {
+        const staffStatus = canonical.responses?.length ? 'student_returned' : 'closed';
+        requests.set(id, { ...canonical, status: 'completed', staffStatus });
+      } else if (isWaiting(legacy)) {
+        requests.set(id, { ...canonical, [legacyRequestId]: legacyId });
+      }
+    } else if (source.status !== 'OPEN' && canonical.status === 'completed' &&
+               (isWaiting(legacy) || legacy.staffStatus === 'waiting_student')) {
+      requests.set(legacyId, {
+        ...legacy, status: 'completed', staffStatus: 'closed',
+        ...(source.status === 'CANCELLED' && { resolutionStatus: 'CANCELLED' }),
+      });
+    }
   }
   return [...requests.values()];
 }

@@ -17,22 +17,27 @@ export function deadlineFields(deadline?: Date | string | null) {
   return { deadlineAt: date.toISOString(), deadline: parts.replace(', ', ' · ') };
 }
 
-const decl = (id: unknown) => String(id || '').split('__').at(-1);
 const sameItem = (request: Row, source: Row) =>
   request.requirementId === source.criterionOrReqCode &&
-  decl(request.declarationId) === decl(source.targetDeclarationId);
+  ((request.declarationId || '') === (source.targetDeclarationId || '') ||
+    request.declarationId === String(source.targetDeclarationId || '').replace(/^.*?__/, ''));
+
+export function matchesSchoolAlias(copy: Row, db: Row, maxDelayMs = 2000): boolean {
+  return /^sup-req-\d{13}$/.test(copy.id) &&
+    (!copy.originatingReviewStage || copy.originatingReviewStage === 'SCHOOL') &&
+    db.stage === 'SCHOOL' && Boolean(db.criterionOrReqCode) && sameItem(copy, db) &&
+    (copy.targetEvidenceLinkId || '') === (db.targetEvidenceLinkId || '') &&
+    Boolean(copy.message) && copy.message === db.requestReason &&
+    Math.abs(Number(copy.id.slice(8)) - new Date(db.requestedAt).getTime()) <= maxDelayMs;
+}
 
 // Older school clients issued a second ID at creation. Only pair unique matches both ways.
 export function requestAliases(requests: Row[], sources: Row[]) {
   const pairs = new Map<string, string>();
-  const copies = requests.filter(r => /^sup-req-\d{13}$/.test(r.id) &&
-    (!r.originatingReviewStage || r.originatingReviewStage === 'SCHOOL'));
-  const matches = (r: Row, db: Row) => db.stage === 'SCHOOL' && sameItem(r, db) &&
-    r.message && r.message === db.requestReason &&
-    Math.abs(Number(r.id.slice(8)) - new Date(db.requestedAt).getTime()) <= 7500;
+  const copies = requests.filter(r => /^sup-req-\d{13}$/.test(r.id));
   for (const copy of copies) {
-    const found = sources.filter(row => matches(copy, row));
-    if (found.length === 1 && copies.filter(r => matches(r, found[0])).length === 1) {
+    const found = sources.filter(row => matchesSchoolAlias(copy, row));
+    if (found.length === 1 && copies.filter(r => matchesSchoolAlias(r, found[0])).length === 1) {
       pairs.set(copy.id, found[0].id);
     }
   }

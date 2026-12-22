@@ -63,7 +63,7 @@ describe('SRW-6: Student Personal Information Profile & Safe Application Snapsho
     });
     mockStudentActor.userId = created.id;
 
-    seasonRepo = new FakeSeasonRepository();
+    seasonRepo = await FakeSeasonRepository.withOpenSubmissions();
     seasonService = new SeasonService(seasonRepo);
 
     instRepo = new FakeInstitutionRepository();

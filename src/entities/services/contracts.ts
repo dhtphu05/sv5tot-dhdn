@@ -192,7 +192,7 @@ export interface IndividualApplicationServiceContract {
 }
 
 export interface SchoolReviewServiceContract {
-  listSchoolQueue(unitId?: SchoolReviewUnitId): Promise<StaffApplicationRecord[]>;
+  listSchoolQueue(unitId?: SchoolReviewUnitId, view?: 'summary'): Promise<StaffApplicationRecord[]>;
   recordSchoolCriterionJudgment(params: {
     applicationId: string;
     criterionId: 'ethics' | 'academic' | 'physical' | 'volunteer' | 'integration';

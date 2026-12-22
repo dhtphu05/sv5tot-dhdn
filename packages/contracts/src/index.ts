@@ -11,4 +11,5 @@ export * from './collectiveThresholds';
 export * from './apiEnvelope';
 export * from './rbacCapabilities';
 export * from './seasonTimeline';
+export type * from './unitProgress';
 

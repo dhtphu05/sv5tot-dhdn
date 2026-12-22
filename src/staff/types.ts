@@ -324,6 +324,7 @@ export type StaffRouteId =
   | 'applications'
   | 'application_review'
   | 'attention'
+  | 'unit_progress'
   | 'supplements'
   | 'assignments'
   | 'workload'

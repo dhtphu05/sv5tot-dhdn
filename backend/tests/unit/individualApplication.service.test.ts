@@ -37,7 +37,7 @@ describe('Backend V2: Individual Application Domain Service Unit Tests', () => {
 
   beforeEach(async () => {
     fakeAppRepo = new FakeIndividualApplicationRepository();
-    fakeSeasonRepo = new FakeSeasonRepository();
+    fakeSeasonRepo = await FakeSeasonRepository.withOpenSubmissions();
     fakeUnitRepo = new FakeSchoolReviewUnitRepository();
     fakeInstRepo = new FakeInstitutionRepository();
     fakeCriteriaRepo = new FakeCriteriaRepository();

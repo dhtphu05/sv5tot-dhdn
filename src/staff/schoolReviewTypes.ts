@@ -13,6 +13,8 @@
  * - Single canonical Student application moving through two independent review stages.
  */
 
+import type { StaffCriterionReviewSummary } from './types';
+
 // =============================================================================
 // 1. REVIEW STAGES (Hai cấp thẩm định chính thức)
 // =============================================================================
@@ -449,6 +451,7 @@ export interface SchoolReviewSummary {
   officerNotes?: string;
   notRecommendedReason?: string;
   reviewedCriteriaCount: number;
+  criteriaReviewSnapshot?: StaffCriterionReviewSummary[];
   snapshot?: SchoolForwardingSnapshot;
   decisionDocumentMetadata?: DecisionDocumentMetadata;
 }

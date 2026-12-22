@@ -1,7 +1,9 @@
+import { submittedApplication } from '../domainPortal/domainPortal.schoolSupplementSync';
 import { ApiError } from '../../shared/errors/apiError';
+import { matchesSchoolAlias as isPair } from '../domainPortal/domainPortal.supplementTarget';
 import type { AuthenticatedActor } from '../authorization/authorization.types';
 import type { ISchoolReviewRepository } from './schoolReview.repository';
-import type { SchoolApplicationDetailDto, SupplementRequestDto } from './schoolReview.types';
+import type { SchoolApplicationDetailDto } from './schoolReview.types';
 
 type PortalRow = Record<string, any>;
 
@@ -29,11 +31,6 @@ function recallTargets(detail: SchoolApplicationDetailDto, id: string, student: 
   const target = rows.find(r => r.id === id);
   if (!canonical && !target) throw notFound();
 
-  const isPair = (copy: PortalRow, request: SupplementRequestDto) =>
-    /^sup-req-\d{13}$/.test(copy.id) && copy.requirementId === request.criterionOrReqCode &&
-    (copy.declarationId ?? null) === (request.targetDeclarationId ?? null) &&
-    copy.message === request.requestReason &&
-    Math.abs(Number(copy.id.slice(8)) - request.requestedAt.getTime()) <= 2000;
   const pairs = target && !canonical ? school.filter(r => isPair(target, r)) : [];
   if (pairs.length > 1) throw ambiguous();
   const request = canonical ?? pairs[0];
@@ -99,7 +96,7 @@ function updateStaffRecord(staff: PortalRow, student: PortalRow | undefined, req
   });
   return {
     ...staff,
-    ...(student && { studentApplication: student }),
+    ...(student && { studentApplication: submittedApplication(student) }),
     workspaceState: {
       ...ws,
       supplementRequests: requests,

@@ -5,7 +5,7 @@ import { ApiError } from '../../shared/errors/apiError';
 import { withSchoolSupplementLock } from './domainPortal.schoolSupplementSync';
 import { asyncHandler } from '../../shared/http/asyncHandler';
 
-type Track = 'INDIVIDUAL';
+type Track = 'INDIVIDUAL' | 'COLLECTIVE' | 'WHITE_BIRD';
 const pending = new Set<string>();
 
 export function assertNoPortalSubmission(track: Track, id: string): void {
@@ -24,7 +24,11 @@ export function portalSubmissionHandler(
     const key = `${track}:${id}`;
     pending.add(key);
     try {
-      await withSchoolSupplementLock(id, () => handle(req, res));
+      if (track === 'INDIVIDUAL') {
+        await withSchoolSupplementLock(id, () => handle(req, res));
+      } else {
+        await handle(req, res);
+      }
     } finally {
       pending.delete(key);
     }
@@ -33,7 +37,7 @@ export function portalSubmissionHandler(
 
 export function requirePortalApplicant(
   req: Request,
-  role: 'STUDENT',
+  role: 'STUDENT' | 'COLLECTIVE_PREPARER',
   email?: string,
   userId?: string
 ) {
@@ -57,6 +61,23 @@ export async function assertPortalSubmissionOpen(
     throw ApiError.badRequest('Mùa xét của hồ sơ hiện không mở tiếp nhận.', 'SEASON_NOT_ACTIVE');
   }
   if (track === 'INDIVIDUAL') service.assertIndividualSubmissionOpen(active);
+  if (track === 'COLLECTIVE') service.assertCollectiveSubmissionOpen(active);
+  if (track === 'WHITE_BIRD') {
+    const awardYear = active.code.split('-')[1];
+    const scheduledDeadline = new Date(`${awardYear}-11-30T00:00:00+07:00`);
+    const extensionEnd = service.getApplicantSubmissionExtensionEnd(active);
+    const deadline = extensionEnd
+      ? new Date(Math.max(scheduledDeadline.getTime(), extensionEnd.getTime() + 1))
+      : scheduledDeadline;
+    if (!Number.isFinite(deadline.getTime()) || Date.now() >= deadline.getTime()) {
+      throw ApiError.badRequest(
+        extensionEnd
+          ? 'Đã hết hạn nộp hồ sơ Cánh chim trắng. Đợt gia hạn kết thúc vào hết ngày 20/12/2026 theo giờ Việt Nam.'
+          : `Đã hết hạn nộp hồ sơ Cánh chim trắng. Hồ sơ gửi trước ngày 30/11/${awardYear} (giờ Việt Nam).`,
+        'WHITE_BIRD_SUBMISSION_WINDOW_CLOSED'
+      );
+    }
+  }
   return active;
 }
 

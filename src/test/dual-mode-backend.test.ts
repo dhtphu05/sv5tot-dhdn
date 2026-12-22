@@ -42,11 +42,7 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
 
   before(async () => {
     resetDomainPortalState();
-    const seasonRepo = new FakeSeasonRepository();
-    await seasonRepo.update('season-2025-2026', {
-      individualSubmissionStart: new Date(Date.now() - 86_400_000),
-      individualSubmissionEnd: new Date(Date.now() + 86_400_000),
-    });
+    const seasonRepo = await FakeSeasonRepository.withOpenSubmissions();
     const identityRepo = new FakeIdentityRepository();
     await identityRepo.createStudent({
       email: 'thuha.le@due.udn.vn',
@@ -404,7 +400,7 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
     const suppRequested = await services.cityOfficerReview.requestCollectiveSupplement(draft.id, {
       requirementId: 'TT03',
       reason: 'Đề nghị bổ sung danh sách quyết định SV5T cấp trường có đóng dấu giáp lai.',
-      deadline: '30/10/2026',
+      deadline: new Date(Date.now() + 86_400_000).toISOString(),
       scopeType: 'REQUIREMENT',
       actor: officerActor,
     });

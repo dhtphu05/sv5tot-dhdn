@@ -1,5 +1,5 @@
 /**
- * 5TOT ĐHĐN — Seed Script: 52 Khoa thuộc 09 Đơn vị đào tạo ĐHĐN (Cập nhật 2026)
+ * 5TOT ĐHĐN — Seed Script: 53 khoa và viện thuộc 09 đơn vị đào tạo ĐHĐN (Cập nhật 2026)
  */
 
 import 'dotenv/config';
@@ -17,7 +17,7 @@ export const FACULTIES_SEED_2026 = [
   { id: 'fac-dut-qldacn', institutionId: 'inst-dut', schoolReviewUnitId: 'unit-dut', code: 'DUT_QLDA_CN', name: 'Khoa Quản lý Dự án và Công nghiệp' },
   { id: 'fac-dut-kt', institutionId: 'inst-dut', schoolReviewUnitId: 'unit-dut', code: 'DUT_KT', name: 'Khoa Kiến trúc' },
 
-  // 2. Trường Đại học Kinh tế (DUE) - 08 Khoa
+  // 2. Trường Đại học Kinh tế (DUE) - 09 khoa và viện
   { id: 'fac-due-qtkd', institutionId: 'inst-due', schoolReviewUnitId: 'unit-due', code: 'DUE_QTKD', name: 'Khoa Quản trị kinh doanh' },
   { id: 'fac-due-kt', institutionId: 'inst-due', schoolReviewUnitId: 'unit-due', code: 'DUE_KT', name: 'Khoa Kinh tế' },
   { id: 'fac-due-ketoan', institutionId: 'inst-due', schoolReviewUnitId: 'unit-due', code: 'DUE_KETOAN', name: 'Khoa Kế toán' },
@@ -26,6 +26,7 @@ export const FACULTIES_SEED_2026 = [
   { id: 'fac-due-tcnh', institutionId: 'inst-due', schoolReviewUnitId: 'unit-due', code: 'DUE_TCNH', name: 'Khoa Tài chính - Ngân hàng' },
   { id: 'fac-due-dlkdqt', institutionId: 'inst-due', schoolReviewUnitId: 'unit-due', code: 'DUE_DL_KDQT', name: 'Khoa Du lịch và Kinh doanh quốc tế' },
   { id: 'fac-due-tmdtcns', institutionId: 'inst-due', schoolReviewUnitId: 'unit-due', code: 'DUE_TMDT_MKT_CNS', name: 'Khoa Thương mại điện tử - Marketing và Công nghệ số' },
+  { id: 'fac-due-dtqt', institutionId: 'inst-due', schoolReviewUnitId: 'unit-due', code: 'DUE_DTQT', name: 'Viện Đào tạo Quốc tế' },
 
   // 3. Trường Đại học Sư phạm (UED) - 08 Khoa
   { id: 'fac-ued-toantin', institutionId: 'inst-ued', schoolReviewUnitId: 'unit-ued', code: 'UED_TOAN_TIN', name: 'Khoa Toán - Tin' },
@@ -79,7 +80,7 @@ export const FACULTIES_SEED_2026 = [
 
 export async function runFacultySeed() {
   const prisma = await dbManager.getClient();
-  console.log('Seeding 52 canonical faculties for UDN member institutions...');
+  console.log(`Seeding ${FACULTIES_SEED_2026.length} canonical faculties for UDN member institutions...`);
   let count = 0;
   for (const fac of FACULTIES_SEED_2026) {
     await prisma.facultyDepartment.upsert({

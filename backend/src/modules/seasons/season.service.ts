@@ -29,6 +29,22 @@ import { ApiError } from '../../shared/errors/apiError';
 export class SeasonService {
   constructor(private readonly seasonRepo: IAwardSeasonRepository) {}
 
+  public getApplicantSubmissionExtensionEnd(season: AwardSeasonDto): Date | null {
+    if (!season.isActive || normalizeAcademicYearCode(season.code) !== '2025-2026') return null;
+    return new Date('2026-12-20T23:59:59.999+07:00');
+  }
+
+  private withApplicantSubmissionExtension(season: AwardSeasonDto): AwardSeasonDto {
+    const end = this.getApplicantSubmissionExtensionEnd(season);
+    if (!end) return season;
+    // The late intake is independent of the school and university review calendar.
+    return {
+      ...season,
+      individualSubmissionEnd: season.individualSubmissionEnd < end ? end : season.individualSubmissionEnd,
+      collectiveSubmissionEnd: season.collectiveSubmissionEnd < end ? end : season.collectiveSubmissionEnd,
+    };
+  }
+
   public async getSeasons(): Promise<AwardSeasonDto[]> {
     return this.seasonRepo.list();
   }
@@ -120,7 +136,7 @@ export class SeasonService {
     const academicYearLabel = formatAcademicYearLabel(resolvedSeason.code);
 
     return {
-      season: resolvedSeason,
+      season: this.withApplicantSubmissionExtension(resolvedSeason),
       source,
       academicYearCode,
       academicYearShort,
@@ -138,6 +154,7 @@ export class SeasonService {
     season: AwardSeasonDto,
     evaluatedAt: Date = new Date()
   ): SeasonTimelineEvaluation {
+    season = this.withApplicantSubmissionExtension(season);
     const nowMs = evaluatedAt.getTime();
     const indStartMs = new Date(season.individualSubmissionStart).getTime();
     const indEndMs = new Date(season.individualSubmissionEnd).getTime();
@@ -218,6 +235,7 @@ export class SeasonService {
       );
     }
 
+    season = this.withApplicantSubmissionExtension(season);
     const nowMs = evaluatedAt.getTime();
     const startMs = new Date(season.individualSubmissionStart).getTime();
     const endMs = new Date(season.individualSubmissionEnd).getTime();
@@ -252,6 +270,7 @@ export class SeasonService {
       );
     }
 
+    season = this.withApplicantSubmissionExtension(season);
     const nowMs = evaluatedAt.getTime();
     const startMs = new Date(season.collectiveSubmissionStart).getTime();
     const endMs = new Date(season.collectiveSubmissionEnd).getTime();

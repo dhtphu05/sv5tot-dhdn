@@ -13,6 +13,7 @@
 import React, { useState } from 'react';
 import {
   LayoutDashboard,
+  ListChecks,
   FolderKanban,
   AlertCircle,
   MessageSquareWarning,
@@ -140,6 +141,12 @@ const ALL_STAFF_NAV_ITEMS: StaffNavItemConfig[] = [
     id: 'overview',
     label: 'Tổng quan',
     icon: <LayoutDashboard size={16} />,
+    group: 'core',
+  },
+  {
+    id: 'unit_progress',
+    label: 'Tiến độ theo đơn vị',
+    icon: <ListChecks size={16} />,
     group: 'core',
   },
   {
@@ -330,6 +337,7 @@ export const StaffAppShell: React.FC<StaffAppShellProps> = ({
     if (currentUser.primaryRole === 'CITY_COMMITTEE') {
       const allowedForCommittee: StaffRouteId[] = [
         'overview',
+        'unit_progress',
         'committee',
         'committee_decisions',
         'results',
@@ -348,6 +356,7 @@ export const StaffAppShell: React.FC<StaffAppShellProps> = ({
     if (currentUser.primaryRole === 'ADMIN') {
       const allowedForAdmin: StaffRouteId[] = [
         'overview',
+        'unit_progress',
         'admin_institutions',
         'admin_users',
         'admin_season',

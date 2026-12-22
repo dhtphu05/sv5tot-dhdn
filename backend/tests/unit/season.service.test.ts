@@ -47,11 +47,28 @@ describe('Backend V2: Award Season Domain Service Unit Tests', () => {
     assert.equal(timeline.status, 'UPCOMING');
   });
 
-  it('evaluates school forwarding window after student submission closes', async () => {
+  it('applies the December extension only to the active 2025–2026 season and keeps later deadlines', async () => {
     const season = await service.getActiveSeason();
+    const lastInstant = new Date('2026-12-20T23:59:59.999+07:00');
+    const nextDay = new Date('2026-12-21T00:00:00+07:00');
+    const during = service.evaluateTimeline(season, lastInstant);
+    assert.ok(during.isIndividualOpen && during.isCollectiveOpen);
+    assert.equal(during.isSchoolForwardingOpen, false);
+    const after = service.evaluateTimeline(season, nextDay);
+    assert.equal(after.isIndividualOpen, false);
+    assert.equal(after.isCollectiveOpen, false);
+    const extended = { ...season, individualSubmissionEnd: new Date('2026-12-22T23:59:59.999+07:00') };
+    assert.equal(service.evaluateTimeline(extended, nextDay).isIndividualOpen, true);
+    assert.equal(service.getApplicantSubmissionExtensionEnd({ ...season, isActive: false }), null);
+    assert.equal(service.getApplicantSubmissionExtensionEnd({ ...season, code: '2026-2027' }), null);
+  });
 
-    // Date after individual deadline but before school forwarding deadline (Dec 05, 2026)
-    const testNow = new Date('2026-12-05T10:00:00.000Z');
+  it('evaluates school forwarding window after student submission closes', async () => {
+    const season = {
+      ...await service.getActiveSeason(),
+      schoolForwardingDeadline: new Date('2026-12-23T23:59:59.999+07:00'),
+    };
+    const testNow = new Date('2026-12-21T10:00:00.000Z');
     const timeline = service.evaluateTimeline(season, testNow);
 
     assert.equal(timeline.isIndividualOpen, false);
@@ -62,8 +79,7 @@ describe('Backend V2: Award Season Domain Service Unit Tests', () => {
   it('evaluates closed status after all deadlines pass', async () => {
     const season = await service.getActiveSeason();
 
-    // Date after all deadlines (December 20, 2026)
-    const testNow = new Date('2026-12-20T10:00:00.000Z');
+    const testNow = new Date('2026-12-31T10:00:00.000Z');
     const timeline = service.evaluateTimeline(season, testNow);
 
     assert.equal(timeline.isIndividualOpen, false);

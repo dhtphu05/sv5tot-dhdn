@@ -12,6 +12,8 @@
 
 import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import {
   AUTHORITATIVE_SCHOOL_REVIEW_UNITS,
   SchoolReviewUnitId,
@@ -33,6 +35,8 @@ import {
   applyForwardSchoolApplicationsToCity,
 } from '../entities/committee/committeeWorkflowMutators';
 import { StaffApplicationRecord, StaffUser } from '../staff/types';
+import { ApplicationReviewWorkspaceState } from '../staff/reviewTypes';
+import { SchoolForwardingTable } from '../widgets/school-backoffice/SchoolForwardingTable';
 import { resolveDomainServices } from '../entities/services/modeResolver';
 import { resetDemoBatchState } from '../entities/services/demoAdapter';
 
@@ -394,6 +398,82 @@ describe('5TOT ĐHĐN — LEAN-4 Production Lean School Review Suite (SF01–SF4
       const summary = getApplicationCriteriaSummary(app, mockWorkspace);
       assert.equal(summary.items[0].status, 'passed');
       assert.equal(summary.items[1].status, 'failed');
+    });
+
+    test('the forwarding filter uses the school conclusion instead of an old note', () => {
+      const criteria = ['ethics', 'academic', 'physical', 'volunteer', 'integration'] as const;
+      const createApplication = (applicationId: string) =>
+        createMockSchoolApp({
+          applicationId,
+          criteriaReview: criteria.map((criterionId, index) => ({
+            criterionId,
+            criterionNumber: (index + 1) as 1 | 2 | 3 | 4 | 5,
+            criterionName: criterionId,
+            status: 'reviewed',
+            declaredCount: 1,
+            evidenceCount: 1,
+            noteSummary: criterionId === 'ethics' ? 'Không đạt ở lần trước, đã bổ sung' : 'Đạt',
+          })),
+        });
+      const schoolApp = createApplication('APP-TEST-SCHOOL-OUTCOME');
+      const cityApp = createApplication('APP-TEST-CITY-OUTCOME');
+      const completedApp = createApplication('APP-TEST-COMPLETED-OUTCOME');
+      const createWorkspace = (
+        applicationId: string,
+        reviewStage: NonNullable<ApplicationReviewWorkspaceState['reviewStage']>,
+      ): ApplicationReviewWorkspaceState => ({
+        applicationId,
+        reviewStage,
+        hasStartedReview: true,
+        isCitySupplementWindowClosed: false,
+        scopeRecords: {},
+        criterionCompletedMap: {},
+        criterionConclusions: Object.fromEntries(
+          criteria.map((criterionId) => [
+            criterionId,
+            {
+              criterionId,
+              stage: reviewStage,
+              conclusion: 'pass',
+              actorId: 'reviewer',
+              actorName: 'Cán bộ',
+              actorRole: 'Cán bộ xét duyệt',
+              concludedAt: '2026-11-13T10:00:00Z',
+            },
+          ]),
+        ),
+        supplementRequests: [],
+        historyEvents: [],
+      });
+      const noop = () => {};
+      const props = {
+        applications: [schoolApp, cityApp, completedApp],
+        schoolWorkspaces: {
+          [schoolApp.applicationId]: createWorkspace(schoolApp.applicationId, 'SCHOOL'),
+          [cityApp.applicationId]: createWorkspace(cityApp.applicationId, 'CITY'),
+          [completedApp.applicationId]: createWorkspace(completedApp.applicationId, 'COMPLETED'),
+        },
+        searchQuery: '',
+        onSetSearchQuery: noop,
+        institutionFilter: 'all',
+        onSetInstitutionFilter: noop,
+        memberInstitutions: [],
+        isUdn: false,
+        batchStatus: 'DRAFT' as const,
+        selectedAppIds: [],
+        onToggleSelectApp: noop,
+        onSelectAllVisible: noop,
+        onSelectAllPassing5: noop,
+        onDeselectAll: noop,
+        onOpenApplicationReview: noop,
+        statusFilter: 'passing_5' as const,
+        onSetStatusFilter: noop,
+      };
+      const markup = renderToStaticMarkup(createElement(SchoolForwardingTable, props));
+
+      assert.match(markup, /APP-TEST-SCHOOL-OUTCOME/);
+      assert.doesNotMatch(markup, /APP-TEST-CITY-OUTCOME/);
+      assert.doesNotMatch(markup, /APP-TEST-COMPLETED-OUTCOME/);
     });
 
     test('SF15: Criteria names correspond to standard 5 Good Student standards', () => {

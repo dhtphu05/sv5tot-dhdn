@@ -1,8 +1,8 @@
 {
   "baselineName": "5TOT_DANANG_GOLDEN_FRONTEND_S487A_R3",
   "version": "2.0.0",
-  "createdAt": "2026-11-01T04:13:32.808Z",
-  "totalProtectedFiles": 538,
+  "createdAt": "2026-12-22T12:43:18.637Z",
+  "totalProtectedFiles": 556,
   "files": [
     {
       "path": "index.html",
@@ -36,8 +36,8 @@
     },
     {
       "path": "packages/contracts/src/index.ts",
-      "sizeBytes": 569,
-      "sha256": "3a864568aa2822432c9725548058aab412aaae488ab09ca7bf8ed02ed1b7bbb2"
+      "sizeBytes": 606,
+      "sha256": "0e68ba96f2b44d9e26b4e15ad1e64c9a519d04b7c483ca370830d68c62d9399a"
     },
     {
       "path": "packages/contracts/src/rbacCapabilities.ts",
@@ -50,9 +50,9 @@
       "sha256": "39676d225afe4660bf379eb9dc2c69311684637b7a95f3acfc787bf9ad3528ce"
     },
     {
-      "path": "public/.DS_Store",
-      "sizeBytes": 6148,
-      "sha256": "4f4d315c6a5c6a21bc22d50c09616386008df370c82d6a1c321a80a902fa516f"
+      "path": "packages/contracts/src/unitProgress.d.ts",
+      "sizeBytes": 625,
+      "sha256": "2bd49b860da3ffc76af4ae55245cac48a6eb0b90487067406141ab6cd5bcb4fa"
     },
     {
       "path": "public/assets/aistudio/Paste_October_21__2026_-_1_24PM_01ac48db",
@@ -220,7 +220,7 @@
       "sha256": "cd6bde365b1d4ffc9af7d79fe2d5bfcf50f4fbf89b6e057bb7276d0954cb8374"
     },
     {
-      "path": "public/minhchung_test/307.Kế hoạch tổ chức Cuộc thi chuyển đổi số và quản lý thông minh_BK-SmartCampus.pdf",
+      "path": "public/minhchung_test/307.Kế hoạch tổ chức Cuộc thi chuyển đổi số và quản lý thông minh_BK-SmartCampus.pdf",
       "sizeBytes": 3195145,
       "sha256": "5a9391cefa6d9c8d32dac05e5c2aae703662ba61fbccc36ca17361f542056b3d"
     },
@@ -230,7 +230,7 @@
       "sha256": "5a9391cefa6d9c8d32dac05e5c2aae703662ba61fbccc36ca17361f542056b3d"
     },
     {
-      "path": "public/minhchung_test/518.Quyết định tặng giấy khen cho 14 sinh viên đã có TTSX tại Cuộc thi chuyển đổi số và quản lý thông minh - BK SmartCampus.pdf",
+      "path": "public/minhchung_test/518.Quyết định tặng giấy khen cho 14 sinh viên đã có TTSX tại Cuộc thi chuyển đổi số và quản lý thông minh - BK SmartCampus.pdf",
       "sizeBytes": 689518,
       "sha256": "eec4c2052645d848e639e1604a59b99dc47481224db56f76c9443ddb50621c38"
     },
@@ -405,7 +405,7 @@
       "sha256": "b13bfc2ebb8d6e52904c1805c5cff8dd3844ba7e606d2e14ee6247a21aed576c"
     },
     {
-      "path": "public/minhchung_test/Đoàn Hoàng Thiên Phú.pdf",
+      "path": "public/minhchung_test/Đoàn Hoàng Thiên Phú.pdf",
       "sizeBytes": 1674996,
       "sha256": "915b255ab41ecda2c9ac5efd94ce010a89e528cdaea27167cd1e3b4f11822fe0"
     },
@@ -436,8 +436,8 @@
     },
     {
       "path": "src/App.tsx",
-      "sizeBytes": 66245,
-      "sha256": "bf2cc0ac3a543206e0efd6fab0fb15bfe3b1711e7f821efaf089a4c3506d7752"
+      "sizeBytes": 66386,
+      "sha256": "65a355c91aedb4d45abd1def598eceb3f165cc2ca377c33e69a1ce7a602c92e5"
     },
     {
       "path": "src/app/routing/initialSessionResolver.ts",
@@ -446,8 +446,8 @@
     },
     {
       "path": "src/components/application/AddEditDeclarationModal.tsx",
-      "sizeBytes": 31179,
-      "sha256": "fc5ade5e5fb9cbb7937a642aed844fec00431ef7e317ca593ce6e6991220d123"
+      "sizeBytes": 33575,
+      "sha256": "05e61aedd6dd1669b489c3e4fa0563369ad6ac5806c9f0e23b327b26ed67119e"
     },
     {
       "path": "src/components/application/AddEvidenceModal.tsx",
@@ -456,8 +456,8 @@
     },
     {
       "path": "src/components/application/ApplicationHeader.tsx",
-      "sizeBytes": 8162,
-      "sha256": "608b5ba04a35297ce93160584b6d87f76bb6314b56a38fbbba544279ce039efd"
+      "sizeBytes": 8601,
+      "sha256": "971b3db76229bd56d17235d9f8794f65de350434d90516fae5de85f560a94938"
     },
     {
       "path": "src/components/application/ApplicationPreSubmitSummary.tsx",
@@ -476,8 +476,8 @@
     },
     {
       "path": "src/components/application/CriterionSection.tsx",
-      "sizeBytes": 21508,
-      "sha256": "a204c9401237e1ded5df93b38be0310093df6da1fd088022470558bd98cc2e8c"
+      "sizeBytes": 20699,
+      "sha256": "ea2ac3e5320c2617e332e887cae0a37e279d77ea8fa4e8ca3e001b214218734d"
     },
     {
       "path": "src/components/application/EvidenceCell.tsx",
@@ -486,8 +486,8 @@
     },
     {
       "path": "src/components/application/ExpandedRequirement.tsx",
-      "sizeBytes": 32165,
-      "sha256": "25320787d9d17bfef1ca1a234666e50e922ec78c88d481563b5a776de1cd5b10"
+      "sizeBytes": 29248,
+      "sha256": "8df7e4227037916f3007a0fdac1ed155a80e8f3ba043dc817bb0fd172a7e4997"
     },
     {
       "path": "src/components/application/FindDeclarationSearchBar.tsx",
@@ -506,13 +506,13 @@
     },
     {
       "path": "src/components/application/RequirementRow.tsx",
-      "sizeBytes": 20407,
-      "sha256": "822a3ca3d8407b12e446c9e52985ad0baf4aa2bccc3128d0308d9baf15cbc0de"
+      "sizeBytes": 20341,
+      "sha256": "2015268ba32a30ff5df0f538381698020e5862d61f872c69a894fdd4d3c3d0bf"
     },
     {
       "path": "src/components/application/StudentApplicationWorkspace.tsx",
-      "sizeBytes": 39797,
-      "sha256": "3f5332dd1fb4904dcd044081202d609ace0900bb58d9d5526f41b638d84ffbdf"
+      "sizeBytes": 42230,
+      "sha256": "7b147b9180f88ab02982f3339618019e26fce964d2af1dd77b211036a31d83de"
     },
     {
       "path": "src/components/application/modal/InlineEvidenceSection.tsx",
@@ -551,8 +551,8 @@
     },
     {
       "path": "src/components/collective/CollectiveLoginPage.tsx",
-      "sizeBytes": 7823,
-      "sha256": "f95ebf859b3ce509c85e86185ca37e92a80074ea1887981002c20f43af7d2798"
+      "sizeBytes": 7934,
+      "sha256": "8f0bc0e4d419f2d660da1da4fd4bbb0a9594bf4d04b3dd051449a0624cb0b3a1"
     },
     {
       "path": "src/components/collective/CollectivePortal.tsx",
@@ -581,8 +581,8 @@
     },
     {
       "path": "src/components/collective/forms/CollectiveDocumentPreviewModal.tsx",
-      "sizeBytes": 5090,
-      "sha256": "e8df54f1ec2d0f772d8f20ce79628cb109daa8a09f5c95867375cadfc1e322b3"
+      "sizeBytes": 13433,
+      "sha256": "aab80888bf109427e14f0d9b367824ecf75c310956bf34b6d39fe9d6a2c0ada0"
     },
     {
       "path": "src/components/collective/forms/CollectiveEvidenceArea.tsx",
@@ -621,8 +621,8 @@
     },
     {
       "path": "src/components/collective/hooks/useCollectiveWorkspace.ts",
-      "sizeBytes": 21770,
-      "sha256": "55e6e4ea84dd32b02ba9f3bbcdf85f0a4f5b1483fb5ab339a9629a46ae648375"
+      "sizeBytes": 21953,
+      "sha256": "8a0acdaf454ea02dd3e573aa7824e8007f84daf17963e29a7dedccadd5024d7b"
     },
     {
       "path": "src/components/collective/portal/CollectiveAccountTab.tsx",
@@ -686,8 +686,8 @@
     },
     {
       "path": "src/components/dossier/StudentProfileDossierSection.tsx",
-      "sizeBytes": 18725,
-      "sha256": "bebbf1681fe062c5222044ac2ee0e94d54dc85d145332309480bc48329c73830"
+      "sizeBytes": 23626,
+      "sha256": "02e9faed913fd7c7723cb9f2b7f6e40c256bb112bc776edbae78cfb98c1786a0"
     },
     {
       "path": "src/components/dossier/dossierTypes.ts",
@@ -726,8 +726,8 @@
     },
     {
       "path": "src/components/evidence/detail/DocumentViewer.tsx",
-      "sizeBytes": 12485,
-      "sha256": "d705139a2dbc22d4a735e8e1350077b98ba13b4e26c826b6f703b990ba00e29b"
+      "sizeBytes": 12858,
+      "sha256": "1758dd52a295911438bd8803379bfc14f6c263536231dc59e229e52dfe2596d1"
     },
     {
       "path": "src/components/evidence/detail/EvidenceDetailWorkspace.tsx",
@@ -765,6 +765,11 @@
       "sha256": "fe6908388cd835eebec98c0b496f410fab95c2b5031d9cea44cc8dadc6cc0c69"
     },
     {
+      "path": "src/components/feedback/FeedbackFloatingWidget.tsx",
+      "sizeBytes": 22896,
+      "sha256": "76a0015716887cb1523e6309e0e84625c73b8901f7f301626f288786ec193ebc"
+    },
+    {
       "path": "src/components/feedback/Popover.tsx",
       "sizeBytes": 1326,
       "sha256": "6f7116d4c34cae046ac85519d7c340c66ca97caa5f6ea6b87ab1f8e1a194b58d"
@@ -773,6 +778,11 @@
       "path": "src/components/feedback/Skeleton.tsx",
       "sizeBytes": 1730,
       "sha256": "d9058e419ac1d9eb84fb1b9e059d206a2a4cba778c034433240d54c0d61feb41"
+    },
+    {
+      "path": "src/components/forms/AutoResizeTextarea.tsx",
+      "sizeBytes": 3146,
+      "sha256": "083f97ce4d5b3bf2563d2ec51538f162402ca7820f85adde605832f960703f8c"
     },
     {
       "path": "src/components/forms/DropZone.tsx",
@@ -830,6 +840,11 @@
       "sha256": "def37aefae06ecb79adfdb78e37e636f0b28ecf87c174e45f1bcbe0037a88306"
     },
     {
+      "path": "src/components/modals/ChangePasswordModal.tsx",
+      "sizeBytes": 8526,
+      "sha256": "88e4193630071647daffcf9df191db8e41f8e76ad6de09b32cbf3bae01e4f512"
+    },
+    {
       "path": "src/components/notifications/NotificationDevToolbar.tsx",
       "sizeBytes": 8429,
       "sha256": "beaf50703ad62f406bb1d3ebd64ec00079670fba00ee3052fa277365c3b5db29"
@@ -856,8 +871,8 @@
     },
     {
       "path": "src/components/profile/StudentProfileView.tsx",
-      "sizeBytes": 40239,
-      "sha256": "e28c579defedacfccddb8362eaf613c054e2265f3ff122a0c76ab016fb4a88b9"
+      "sizeBytes": 58445,
+      "sha256": "e10125c7258583105489cf5c4dbb433a79cdef53c2a4b6ad0d67bc388d4367c3"
     },
     {
       "path": "src/components/public/InstitutionCombobox.tsx",
@@ -871,8 +886,8 @@
     },
     {
       "path": "src/components/public/PublicForgotPasswordPage.tsx",
-      "sizeBytes": 9081,
-      "sha256": "21f72f6b7c59872b5e55a9e49f74504c7dfe9d3a8cdb294d69ccfc5a7fe64409"
+      "sizeBytes": 14820,
+      "sha256": "f2e22547ea9d1911cea04cd3e2a6fa9bea945ad099a3e84847cbfa5081d68b3b"
     },
     {
       "path": "src/components/public/PublicLandingPage.tsx",
@@ -881,18 +896,18 @@
     },
     {
       "path": "src/components/public/PublicLoginPage.tsx",
-      "sizeBytes": 15253,
-      "sha256": "db6c7819749766020c5e7157973b800fb10d1e1c5e020ed3d6191bc0865ee0e6"
+      "sizeBytes": 15294,
+      "sha256": "76a5e6e2a53281bce639e1a5658513e51512d52edb3a603ea5cdb2c3d351226b"
     },
     {
       "path": "src/components/public/PublicResetPasswordPage.tsx",
-      "sizeBytes": 13874,
-      "sha256": "2c08b30192165d7f505443c242b9570358e99bd7c16c570331f08cbc8f620584"
+      "sizeBytes": 21562,
+      "sha256": "e501a8f9d81d073ddbf9270933c3004954fad5f2007c29db2b9de8ab2f09249f"
     },
     {
       "path": "src/components/public/PublicSignupPage.tsx",
-      "sizeBytes": 27525,
-      "sha256": "8043581d0918caa41cf2e7018d702bdb12f42acff6f26c9c0e270fcd02e9a631"
+      "sizeBytes": 31960,
+      "sha256": "b0e05909796348baa05e8429b757bb39c15dc8835313d22412efb470c3f18e29"
     },
     {
       "path": "src/components/public/landing/ApplicationPreview.tsx",
@@ -986,8 +1001,8 @@
     },
     {
       "path": "src/components/public/publicTypes.ts",
-      "sizeBytes": 1293,
-      "sha256": "e68045f6040b785aa0c5e4e209cf32bb9cf7b5baf21587dc1d0edc8e77fda3aa"
+      "sizeBytes": 1349,
+      "sha256": "b0ea85a36ab0df433b60d3a23471fa5338db5884e320cf765dfa83cab01796fb"
     },
     {
       "path": "src/components/results/FinalResultView.tsx",
@@ -1041,13 +1056,13 @@
     },
     {
       "path": "src/components/shell/AppShell.tsx",
-      "sizeBytes": 5002,
-      "sha256": "3ce743aacc4975f09b2f0f1b91661c8e7ccc47615cfd412f6f2565fa90251c5f"
+      "sizeBytes": 5112,
+      "sha256": "395b975e4d94f8e69933b2995fa99007e77baf0c4af5db59503ff44ea83af69d"
     },
     {
       "path": "src/components/shell/SidebarNav.tsx",
-      "sizeBytes": 7707,
-      "sha256": "4d2250cb264d4dc336321d5ddbf601cbe909ffa1d65a252f8f7a795304ac25f6"
+      "sizeBytes": 8482,
+      "sha256": "dae9f76cac349a6893e70c1a972b1d56343cda4c9b98acb35120cb4fcdc35c96"
     },
     {
       "path": "src/components/shell/StickyAppHeader.tsx",
@@ -1062,7 +1077,7 @@
     {
       "path": "src/components/status/StatusChip.tsx",
       "sizeBytes": 3661,
-      "sha256": "945fc978689214a227cc0c9eb433f643d30ecde1094d8b0789c8f144f360435b"
+      "sha256": "16cf935aca2cb2d62d3474b41fe58583018bde718efaa8535b466504e49a1966"
     },
     {
       "path": "src/components/status/StatusInline.tsx",
@@ -1081,8 +1096,8 @@
     },
     {
       "path": "src/components/submission/SubmissionStateBanner.tsx",
-      "sizeBytes": 3999,
-      "sha256": "dce61381754fc4c062fc24e69c0e98f4159480c144fb554488516fd9268cf849"
+      "sizeBytes": 4179,
+      "sha256": "c7fff56fcceb2b39fc056485f8fdd5e89631dd65d0e45648e139f876d4662582"
     },
     {
       "path": "src/components/submission/SubmissionSuccessDialog.tsx",
@@ -1176,28 +1191,38 @@
     },
     {
       "path": "src/components/white-bird/CreateWhiteBirdModal.tsx",
-      "sizeBytes": 18690,
-      "sha256": "966f1180ca3b1f57b3ea0e651ff88f0583233da0cb3254c292168aa7fb8c4ccb"
+      "sizeBytes": 28397,
+      "sha256": "d77dae2337349ce19f61b98919b7c6927e259838bf18727f617a922a5c388c96"
+    },
+    {
+      "path": "src/components/white-bird/SubmitWhiteBirdModal.tsx",
+      "sizeBytes": 27350,
+      "sha256": "2a55bbf22ec0dd2e25c52de2b6b34d1e6f1a7abea3daaa1b9ae704eeed52ecfb"
     },
     {
       "path": "src/components/white-bird/WhiteBirdPortal.tsx",
-      "sizeBytes": 66521,
-      "sha256": "ea22efcab92d83d64b1c8c5cad1d07f80dfa39a201b07dae002ae556ac77facf"
+      "sizeBytes": 260929,
+      "sha256": "db2641d34fdf50cea30a1215c0e3d86e58370eecf08e5ca714a99fbaae235845"
     },
     {
       "path": "src/components/white-bird/whiteBirdStore.ts",
-      "sizeBytes": 17702,
-      "sha256": "b4affeae3df9648e6ad1c1d359cc5c106283826fb7353b9e6249d9f4468a1328"
+      "sizeBytes": 32733,
+      "sha256": "892546aa5f443025b18c1e30ae972783b1029eb70d471b162215a6e3207b912f"
     },
     {
       "path": "src/components/white-bird/whiteBirdTypes.ts",
-      "sizeBytes": 8573,
-      "sha256": "981a5ad97734461c8ad3def378a06f021b94c42f1acfd8661b05358f90d20ccc"
+      "sizeBytes": 29177,
+      "sha256": "f6f9d12f945f42baf4453845d84c76f48af692593e27c80b48251c0381e374cf"
     },
     {
       "path": "src/demo/fixtures/criteriaDefinitions.ts",
-      "sizeBytes": 68860,
-      "sha256": "9f7142c428bc9b75c07695e6f673896adbe2fba9ec93e6d3251e89a7b6e87b66"
+      "sizeBytes": 69238,
+      "sha256": "d94b34051eace2051b6810270b81b3a7d92b82f60701c9726a50b9e0d03cccb1"
+    },
+    {
+      "path": "src/demo/fixtures/facultyRegistry.ts",
+      "sizeBytes": 10257,
+      "sha256": "82e7f3b3830ac0ad3a9fd398bc6b87fe4ab7153c21f7490467b3edf3b537995a"
     },
     {
       "path": "src/demo/fixtures/homeScenarios.ts",
@@ -1206,8 +1231,8 @@
     },
     {
       "path": "src/demo/fixtures/initialStudentApplication.ts",
-      "sizeBytes": 36990,
-      "sha256": "3dc14c14e2d762ab55b5894ebd79d12f9a4714a725fc5a31b061e2700c7d2d8f"
+      "sizeBytes": 38874,
+      "sha256": "5213e6eea636f02762055b351d8ffcdff478d440fefedfc640deef397369a77e"
     },
     {
       "path": "src/demo/fixtures/institutionRegistry.ts",
@@ -1256,8 +1281,8 @@
     },
     {
       "path": "src/demo/prototypeDemoMode.ts",
-      "sizeBytes": 25005,
-      "sha256": "99e469d2737871179c098da6f3e0d37f60769e84be86b14eaf6af91c7dcb303e"
+      "sizeBytes": 25161,
+      "sha256": "d47c0142d7a8951d6a7b3a33802bb24ebff3a593454d46ce4939a93f44bcb676"
     },
     {
       "path": "src/demo/studentSelectors.ts",
@@ -1271,13 +1296,13 @@
     },
     {
       "path": "src/entities/application/studentApplicationMutators.ts",
-      "sizeBytes": 17672,
-      "sha256": "bf059557b2a66bf35f2408728eba9352f811991d31bf7c38ac0a1c601c4fa14e"
+      "sizeBytes": 33378,
+      "sha256": "9b686d2140c884f9cf95d0619f369ad8f96bdc74056c8225eb1de72de4105b83"
     },
     {
       "path": "src/entities/application/studentApplicationTypes.ts",
-      "sizeBytes": 5028,
-      "sha256": "ffe3c440f1a1c61d42605ddfcbab68c2a23efab8642f89203274695681435da3"
+      "sizeBytes": 5338,
+      "sha256": "782e94f35843b587a8f87e3c5b69794d4a95d81c8a7b447f99865cfd13900f49"
     },
     {
       "path": "src/entities/application/ui/ApplicationTimeline.tsx",
@@ -1316,18 +1341,18 @@
     },
     {
       "path": "src/entities/services/backendAdapter.ts",
-      "sizeBytes": 27266,
-      "sha256": "835ff22d701122ebb2739b87ba0bd32dca1f5ff6984a329c295a02272d4d9e4d"
+      "sizeBytes": 27452,
+      "sha256": "3594094c6cdd8f4d61720d4e971d4dd7849adacd2ee5f62ca018f2b5956b1eb5"
     },
     {
       "path": "src/entities/services/contracts.ts",
-      "sizeBytes": 13611,
-      "sha256": "a18f88cbed888ddfa3b26af02b806c8f82bd60c0484ce32386bdcd487de738fd"
+      "sizeBytes": 13689,
+      "sha256": "748b48ab4309b25208d2c25cd0c5574ec58bbff3e87db94253be36e3bcd424a0"
     },
     {
       "path": "src/entities/services/demoAdapter.ts",
-      "sizeBytes": 60472,
-      "sha256": "8a2ac37b86ff0be458c70d36d0b6f8f1f8cab5ba1ff13c7c406e2de44f688fa0"
+      "sizeBytes": 61083,
+      "sha256": "bd6df4adf2806e0e03f42a264bc9c81cfddd9e9b4e16db6c9c31ac42c8b423cf"
     },
     {
       "path": "src/entities/services/index.ts",
@@ -1546,8 +1571,8 @@
     },
     {
       "path": "src/features/staff-workflow/useStaffWorkflowCoordination.ts",
-      "sizeBytes": 63851,
-      "sha256": "4b7c8afd33febb9b84207e6325ecabe85263f1428977cb9ec64443aa9fe1c299"
+      "sizeBytes": 67140,
+      "sha256": "09a49c73e8a068cceb4889dff3f2c16402184f561a6a69cb8bef5c4b2161fda5"
     },
     {
       "path": "src/features/student-application/useStudentDeclarationAndEvidenceModals.ts",
@@ -1590,6 +1615,16 @@
       "sha256": "cca2db54b4244d555aa85165670a6ce25a6e0348801701ef3b49d4b186c52312"
     },
     {
+      "path": "src/features/unit-progress/unitProgressApi.ts",
+      "sizeBytes": 1029,
+      "sha256": "b4ba5f2bf021829b32d2f82bb27726edd7895365b0e9289a5f1289180d728db2"
+    },
+    {
+      "path": "src/features/unit-progress/unitProgressView.ts",
+      "sizeBytes": 1042,
+      "sha256": "df5d22f7cd4498f14291a2f594a96287e9be554194b3e52176458dea99e35734"
+    },
+    {
       "path": "src/index.css",
       "sizeBytes": 5423,
       "sha256": "d2669caa672d0ba4c1073de560e3287c1c60119b2ba17058f968ac4fa9ba05c1"
@@ -1601,8 +1636,8 @@
     },
     {
       "path": "src/pages/public-portal/PublicEntryPortalPage.tsx",
-      "sizeBytes": 11070,
-      "sha256": "7b45a5da98e04b464875149610da22f6f80c43c2558055afd4c45e9f498e1051"
+      "sizeBytes": 11281,
+      "sha256": "bf3b38708f0148774765dcef45eb5f8678202a5156082600fb30309a52d65310"
     },
     {
       "path": "src/pages/school-backoffice/SchoolAnalyticsPage.tsx",
@@ -1616,8 +1651,8 @@
     },
     {
       "path": "src/pages/school-backoffice/SchoolRecommendationForwardingPage.tsx",
-      "sizeBytes": 23857,
-      "sha256": "fc7b81707c73b25beed4555c55a35dd10fff3abda1490b4279510e9649148f7e"
+      "sizeBytes": 23600,
+      "sha256": "745849fbbf8d2ab01a2ef17429f6743beb08618750504a46d1e1ab957804dd0a"
     },
     {
       "path": "src/pages/school-backoffice/SchoolSupplementsPage.tsx",
@@ -1631,13 +1666,13 @@
     },
     {
       "path": "src/pages/staff-portal/StaffPortalPage.tsx",
-      "sizeBytes": 27070,
-      "sha256": "e42a1e5d7fd65d204a2aef108c796d5fff045914cce36e53079c016a34bc76dc"
+      "sizeBytes": 28941,
+      "sha256": "95340284c2e02e04543339bb39602c39ad8388b6ab660577ed52860e8c865aa5"
     },
     {
       "path": "src/pages/student-portal/StudentPortalPage.tsx",
-      "sizeBytes": 16053,
-      "sha256": "fcb8369321d3c03942481c0cb8873564ba99d371620c5e31f3cbeddcde8b2485"
+      "sizeBytes": 16209,
+      "sha256": "ee1ba5a4d0b61b333bd7eb3a488d045652c15da43f33865112a868c29b8d5356"
     },
     {
       "path": "src/playground/DesignPlayground.tsx",
@@ -1681,8 +1716,8 @@
     },
     {
       "path": "src/shared/api/r2EvidenceClient.ts",
-      "sizeBytes": 12335,
-      "sha256": "331082eece9dfb41395056e975763a85f8159144c8f70d792d06e90c77fecfb8"
+      "sizeBytes": 13048,
+      "sha256": "b60cfe465ee36337aa2f70461e1bd501d1076a3666c46ad75066e94856768262"
     },
     {
       "path": "src/shared/config/executionMode.ts",
@@ -1801,8 +1836,8 @@
     },
     {
       "path": "src/staff/committeeSelectors.ts",
-      "sizeBytes": 22116,
-      "sha256": "2092154849c00eae3477ab366129382a75cf25efcc649027c65f496e3f2f386e"
+      "sizeBytes": 21446,
+      "sha256": "5c9065dccc07fc0e9c26379f4efde684e2761115a5768e728fb84a7df42ff808"
     },
     {
       "path": "src/staff/committeeTypes.ts",
@@ -1923,6 +1958,11 @@
       "path": "src/staff/components/analytics/ReportsHub.tsx",
       "sizeBytes": 26375,
       "sha256": "adaeea1f7293633cbe35afdaef88d02bdc4bebac79c91ca1cb213cec6638220c"
+    },
+    {
+      "path": "src/staff/components/analytics/UnitProgressPage.tsx",
+      "sizeBytes": 9682,
+      "sha256": "32fb6a293c1a24d99dbf8065da6224fb3cb7712a8797292a328b9a0bb035229c"
     },
     {
       "path": "src/staff/components/analytics/analyticsTableColumns.tsx",
@@ -2166,8 +2206,8 @@
     },
     {
       "path": "src/staff/components/school/SchoolBackofficeViews.tsx",
-      "sizeBytes": 34059,
-      "sha256": "7ab204ee623f2b11c82dcd8264766330806623be1584275b1621fe6d99d2a128"
+      "sizeBytes": 36358,
+      "sha256": "ad886f112be6ddbf962cb07b21e718bb771cd46052701f7b121c3420b50bccdd"
     },
     {
       "path": "src/staff/components/school/SchoolCollectiveConfirmationQueue.tsx",
@@ -2191,13 +2231,13 @@
     },
     {
       "path": "src/staff/components/shell/StaffAppShell.tsx",
-      "sizeBytes": 20339,
-      "sha256": "127255e92791918496bb792ff44a9992806b71bdd7881ffd9edf454efbc1b27f"
+      "sizeBytes": 22005,
+      "sha256": "f82c6dc3c53d6c059495ed46443cf5732c509f37083274f983ccd57bb0a8395f"
     },
     {
       "path": "src/staff/components/views/StaffBackofficeViews.tsx",
-      "sizeBytes": 22681,
-      "sha256": "e62449a5f5fad99ca86a0ee74f093a81bd401dacdf4f9b8b9363ca40a9527bf4"
+      "sizeBytes": 22634,
+      "sha256": "6df97c7ca917209458228747cedff0813c040ea8befdf9adec49e741f666e418"
     },
     {
       "path": "src/staff/criteriaProgress.ts",
@@ -2206,8 +2246,8 @@
     },
     {
       "path": "src/staff/demoEvidenceStorage.ts",
-      "sizeBytes": 17238,
-      "sha256": "9a84b737438136c2e15813301be975c25fb86663aba67dc6925931187bb956a5"
+      "sizeBytes": 21984,
+      "sha256": "cad95d01a9591794835ace6ab11f06a38eee053c04536131b8f0599cfa34ece3"
     },
     {
       "path": "src/staff/export/exportDataTransform.ts",
@@ -2216,8 +2256,8 @@
     },
     {
       "path": "src/staff/export/exportGenerators.ts",
-      "sizeBytes": 17450,
-      "sha256": "5914e325b70ac6d368e2590f79f56e1a42040268d7ee3f0db6f6f0c25568d098"
+      "sizeBytes": 17509,
+      "sha256": "f5c63374b54795fd994ed45299f7902f9011bee03835326107a12876b6bdfa4f"
     },
     {
       "path": "src/staff/export/exportTypes.ts",
@@ -2228,6 +2268,11 @@
       "path": "src/staff/export/reportDefinitions.ts",
       "sizeBytes": 13991,
       "sha256": "1c1eafcc4958c4dbe98a5ad3b45e4e7b7a977c0fb81444f50e571b33e359991e"
+    },
+    {
+      "path": "src/staff/export/schoolPassingExport.ts",
+      "sizeBytes": 3728,
+      "sha256": "350712c344cf3ef69427bb9a4084ba3f0fe6afd9239891fa2e39d0d843641fff"
     },
     {
       "path": "src/staff/exportService.ts",
@@ -2321,8 +2366,8 @@
     },
     {
       "path": "src/staff/permissions.ts",
-      "sizeBytes": 11022,
-      "sha256": "cb6a066f2c70d9e2107ab21525cfe8193d64a7bd81662489c55394ba5229d49d"
+      "sizeBytes": 11369,
+      "sha256": "0dee4ac1c9db844d90fb90ffcd2bdafab03246ddcb97afcbcf036ea339aead91"
     },
     {
       "path": "src/staff/reviewSelectors.ts",
@@ -2341,13 +2386,13 @@
     },
     {
       "path": "src/staff/schoolReviewTypes.ts",
-      "sizeBytes": 24549,
-      "sha256": "d05ccbb0bd0d8c25c9d420ffb8c348a0bbf706bf3b7104a3738391766e98e248"
+      "sizeBytes": 24668,
+      "sha256": "c2016b9c10b970749d257cc4bc6f02eb5fcc6a2c1acedcaec7c4d41e8589f17c"
     },
     {
       "path": "src/staff/schoolSelectors.ts",
-      "sizeBytes": 29451,
-      "sha256": "b432779b7840537723af20ae3df47ec24be700bc1df916d6c84b3a13ddc944e1"
+      "sizeBytes": 29556,
+      "sha256": "4a9716a995f7f4f81983b390103eea2a13b0c1af2371f1781a37d20f86e541e3"
     },
     {
       "path": "src/staff/statusMap.ts",
@@ -2356,8 +2401,8 @@
     },
     {
       "path": "src/staff/types.ts",
-      "sizeBytes": 10653,
-      "sha256": "8c8b12135e55bdef1990df33479d6a35974e71196ed151e1296c0d838d44d1d6"
+      "sizeBytes": 10673,
+      "sha256": "f93376593354385d5b6ac9c8ed5a9f50bdba5b576e7e448ee328645ab068d82a"
     },
     {
       "path": "src/test/aiCommitteeSecretary.test.ts",
@@ -2396,13 +2441,13 @@
     },
     {
       "path": "src/test/criteriaCompliance.test.ts",
-      "sizeBytes": 16273,
-      "sha256": "263e5a11eced2df6b23af0fe6b6ccf2ab7e3f373765bf78f77eabc92949bac42"
+      "sizeBytes": 16467,
+      "sha256": "ce1b581d6d497934650778afb29f29240c9b126af2610aa3e0d519e4dff65f16"
     },
     {
       "path": "src/test/dual-mode-backend.test.ts",
-      "sizeBytes": 41937,
-      "sha256": "94eb0a7400f3789a726f8600b69c8e721888e5a75bcc4cbd706916e08971675d"
+      "sizeBytes": 41802,
+      "sha256": "6b2616411c989d32da3d7cbf12b23e718a8d800f8889f7fd00403e7e9fe87ab2"
     },
     {
       "path": "src/test/lean1DeclarationSimplification.test.ts",
@@ -2411,8 +2456,8 @@
     },
     {
       "path": "src/test/lean2DirectInlineReview.test.ts",
-      "sizeBytes": 34108,
-      "sha256": "79dcf5dac3b9772c692f599fe3cec8d7edf10d8f21b5e848582110d180ad47e0"
+      "sizeBytes": 35195,
+      "sha256": "7f40cf253412c724675307d51bca6f856b906f10c330ab1a9b3c0cc33ce3d28c"
     },
     {
       "path": "src/test/lean3InlineSupplementation.test.ts",
@@ -2431,8 +2476,8 @@
     },
     {
       "path": "src/test/lean4SchoolForwarding.test.ts",
-      "sizeBytes": 36320,
-      "sha256": "ca9b587124713fb5f5e11f3b7c2293d6f862328f2ccc316c28d4b35f9ea68e22"
+      "sizeBytes": 39608,
+      "sha256": "5344f4dc8e10c30dd964d072134bb875e319e47f7d00a81dd0c4fa4f07fb2bd0"
     },
     {
       "path": "src/test/lean5CityCommittee.test.ts",
@@ -2470,9 +2515,24 @@
       "sha256": "3c2b3e36aba09fd658151830aae61f614064808753cde71b0c05475a51e573a8"
     },
     {
+      "path": "src/test/schoolPassingExport.test.ts",
+      "sizeBytes": 3721,
+      "sha256": "47ff973bdf224c08f757ac8e66f1a33d5ac958bccb3279ebd22815df8bd291d4"
+    },
+    {
+      "path": "src/test/schoolQueueTransport.test.ts",
+      "sizeBytes": 629,
+      "sha256": "9f2c3b7458a4d672c1a7fdf21ed648f1aa28a70b4c8767b8727aef0bf66fdbce"
+    },
+    {
       "path": "src/test/schoolSupplementRecall.test.ts",
       "sizeBytes": 8110,
       "sha256": "3398e22191932f676fab713c5cebae48ba686b30607286234b6c8f3b59f4e0c8"
+    },
+    {
+      "path": "src/test/schoolSupplementStatus.test.ts",
+      "sizeBytes": 1318,
+      "sha256": "341dd4d5276f0a0249f7389aee5208c01b298f8473d74695588bb9beeadfbdf1"
     },
     {
       "path": "src/test/sessionGuardAndLoginRedirect.test.ts",
@@ -2490,6 +2550,11 @@
       "sha256": "7dcc441dc5c64210ca7936c09052eb01455dfb470a3a698603c54371065bc603"
     },
     {
+      "path": "src/test/staffWorkspaceSaveSession.test.ts",
+      "sizeBytes": 2442,
+      "sha256": "42848efbb0c32b90e7b3359d0aff9191394ff627036f751441426ce5c48dfe50"
+    },
+    {
       "path": "src/test/studentProfileSrw6.test.ts",
       "sizeBytes": 10214,
       "sha256": "d817fa3662dd02c75633702d368e2a986aff90e2df571775e10e80b96760f48a"
@@ -2503,6 +2568,26 @@
       "path": "src/test/studentSupplementScope.test.ts",
       "sizeBytes": 10345,
       "sha256": "3daeada85b61eb7f3397fe19d2b54b662be5e7810084424f4d16b032553b78ba"
+    },
+    {
+      "path": "src/test/sv5tPortraitPhotoR2.test.ts",
+      "sizeBytes": 18443,
+      "sha256": "c4e06a9458490124a4da7676be17daa96dc3236ae82eabbc628c6849c1182b0b"
+    },
+    {
+      "path": "src/test/sv5tRuleValidationR1.test.ts",
+      "sizeBytes": 15970,
+      "sha256": "94df1918d9300b0d91a3d18878a880a3ea34e4f34bac04ee0a91fb51e4b3a1d8"
+    },
+    {
+      "path": "src/test/unitProgress.test.ts",
+      "sizeBytes": 3596,
+      "sha256": "3b30ed0486aa7536912e8bb92089456349b45871ff3dfff916b8df2d3a93bf5b"
+    },
+    {
+      "path": "src/test/userFeedbackWidget.test.ts",
+      "sizeBytes": 4112,
+      "sha256": "2a4a4c450eb24984e8b070a40fe0ce80bbc9e3bf0c8cd9a01158bb3a4c8d4856"
     },
     {
       "path": "src/test/uxS3ApplicationManagementAndAnalytics.test.ts",
@@ -2525,9 +2610,14 @@
       "sha256": "5ca6ab4c1f4f81e766b54d05a89fedfa1dbd885ada7eb1cd032ce4275ca6ecbc"
     },
     {
+      "path": "src/test/whiteBirdSubmissionRegression.test.ts",
+      "sizeBytes": 99517,
+      "sha256": "8f6b6b9076201de7bb699db3fbbebb1527a1e5612b2d76335d21c8e19e8f2320"
+    },
+    {
       "path": "src/tokens/index.ts",
-      "sizeBytes": 7333,
-      "sha256": "ed8640d338f0479ad24018050d851e436bbdabab2f6bda000c80b26c56d16730"
+      "sizeBytes": 7334,
+      "sha256": "646c9bfc7113404573179acc8403e342f54bcf3501392aaec462fa48849e8e75"
     },
     {
       "path": "src/types/application.ts",
@@ -2626,8 +2716,8 @@
     },
     {
       "path": "src/widgets/school-backoffice/SchoolForwardingTable.tsx",
-      "sizeBytes": 25581,
-      "sha256": "8db6f2ead09fd1f51ec6e973ff6b1c60c90da12aefcdaec33e1016c05e2ce62d"
+      "sizeBytes": 26268,
+      "sha256": "760f7dc2f25cbe2bd2810b8d4a4b5d9b9a9a20bbf593153893bbb822813500bb"
     },
     {
       "path": "src/widgets/staff-backoffice/StaffCollectiveReviewRoute.tsx",
@@ -2646,8 +2736,8 @@
     },
     {
       "path": "src/widgets/staff-backoffice/StaffWhiteBirdReviewRoute.tsx",
-      "sizeBytes": 35388,
-      "sha256": "bbdcacc91c91c4f917b471a4a3f4c121071f1988a23776ba98cd7cfbf91e2d83"
+      "sizeBytes": 41238,
+      "sha256": "7d2ad3c18c3557f16efdc01fe3793bd34d7a5e9dceb19023e9be34287ff21b1e"
     },
     {
       "path": "src/widgets/staff-backoffice/staffTableColumns.tsx",
@@ -2656,8 +2746,8 @@
     },
     {
       "path": "src/widgets/student-application/StudentApplicationBodySection.tsx",
-      "sizeBytes": 12507,
-      "sha256": "b845e35ef70e09609337e8a679aed114ac687df989c879ffbbd055587c0d3b6e"
+      "sizeBytes": 12680,
+      "sha256": "4080cf3543334a8d64050018f29c2eeb87d82a88a274c01c3d14a185777d1187"
     },
     {
       "path": "src/widgets/student-application/StudentApplicationInspectorsAndModals.tsx",
@@ -2676,8 +2766,8 @@
     },
     {
       "path": "src/widgets/student-home/StudentHomeHeroBanner.tsx",
-      "sizeBytes": 35465,
-      "sha256": "3174db35e6c9d1e0db35a231cc26aefaad63d0b21d46ceb218f18008ba925889"
+      "sizeBytes": 35547,
+      "sha256": "627abcf3eb4eb51dbe8b722c1c8e3819b763f58f8681153f85ff2f28fe902dd7"
     },
     {
       "path": "src/widgets/student-home/StudentHomeRecentUpdates.tsx",

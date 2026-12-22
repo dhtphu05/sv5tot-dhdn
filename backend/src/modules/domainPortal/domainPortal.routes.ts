@@ -29,8 +29,7 @@ import { registerAuthPortalRoutes } from './domainPortal.auth.routes';
 import { registerIndividualStudentPortalRoutes } from './domainPortal.individual.student.routes';
 import { registerIndividualReviewPortalRoutes } from './domainPortal.individual.review.routes';
 import { registerCollectiveAndEvidencePortalRoutes } from './domainPortal.collective.routes';
-import type { SeasonService } from '../seasons/season.service';
-import type { SessionService } from '../sessions/session.service';
+import { registerUnitProgressRoutes, type UnitProgressDependencies } from './domainPortal.unitProgress.routes';
 
 export {
   resetDomainPortalState,
@@ -39,9 +38,7 @@ export {
   type PortalAuditLogRecord,
 };
 
-export interface DomainPortalRouterDeps {
-  sessionService: SessionService;
-  seasonService: SeasonService;
+export interface DomainPortalRouterDeps extends UnitProgressDependencies {
   identityRepo: IIdentityRepository;
   emailService?: IEmailService;
 }
@@ -61,6 +58,7 @@ export function createDomainPortalRouter(deps: DomainPortalRouterDeps): Router {
   registerIndividualStudentPortalRoutes(router, { ...deps, authenticate });
   registerIndividualReviewPortalRoutes(router);
   registerCollectiveAndEvidencePortalRoutes(router, { ...deps, authenticate });
+  registerUnitProgressRoutes(router, deps);
 
   return router;
 }
