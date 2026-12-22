@@ -28,6 +28,52 @@ import {
   mergeSavedSchoolSupplementRequests,
   mergeSchoolReviewStudentApplication,
 } from './domainPortal.schoolSupplementSync';
+import { asyncHandler } from '../../shared/http/asyncHandler';
+import { dbManager } from '../../shared/database/prismaClient';
+import { logger } from '../../shared/logging/logger';
+import { readOfficialForwardings } from './domainPortal.officialForwarding';
+
+function staffSession(req: Request) {
+  const header = req.headers.authorization;
+  const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : undefined;
+  return token ? portalState.sessions.get(token) : undefined;
+}
+
+function authorizeCityQueueRequest(req: Request, res: Response): boolean {
+  const session = staffSession(req);
+  if (!session?.authenticated || session.user.role !== 'CITY_OFFICER') {
+    res.status(session?.authenticated ? 403 : 401).json({
+      success: false,
+      error: 'Yêu cầu phiên đăng nhập của cán bộ thẩm định cấp Đại học Đà Nẵng.',
+    });
+    return false;
+  }
+  res.set('Cache-Control', 'private, no-store');
+  return true;
+}
+
+function projectCityQueueRow(row: (typeof portalState.individualStaffRecords)[number]) {
+  const {
+    criteria: _criteria,
+    otherAchievements: _otherAchievements,
+    studentApplication: _studentApplication,
+    workspaceState: _workspaceState,
+    applicantProfileSnapshot: _applicantProfileSnapshot,
+    schoolReviewSummary,
+    ...summary
+  } = row;
+  if (!schoolReviewSummary) return summary;
+
+  const { snapshot: _snapshot, decisionDocumentMetadata, ...schoolSummary } = schoolReviewSummary;
+  const { fileUrl: _fileUrl, base64Content: _base64Content, ...documentMetadata } = decisionDocumentMetadata || {};
+  return {
+    ...summary,
+    schoolReviewSummary: {
+      ...schoolSummary,
+      decisionDocumentMetadata: decisionDocumentMetadata ? documentMetadata : undefined,
+    },
+  };
+}
 
 function submittedApplication(application?: Record<string, unknown>) {
   if (!application || !('pendingRevision' in application)) return application;
@@ -36,7 +82,22 @@ function submittedApplication(application?: Record<string, unknown>) {
 }
 
 export function registerIndividualReviewPortalRoutes(router: Router): void {
-  router.get('/individual/applications', (_req: Request, res: Response): void => {
+  router.get('/individual/applications', asyncHandler(async (req: Request, res: Response) => {
+    const cityQueue = req.query.view === 'city-queue';
+    if (cityQueue && !authorizeCityQueueRequest(req, res)) return;
+    const session = staffSession(req);
+    let lookup: Awaited<ReturnType<typeof readOfficialForwardings>> | undefined;
+    let unavailable = false;
+    if (session?.authenticated && ['CITY_OFFICER', 'CITY_MANAGER'].includes(session.user.role)) {
+      res.set('Cache-Control', 'private, no-store');
+      try {
+        lookup = await readOfficialForwardings(await dbManager.getClient());
+      } catch {
+        unavailable = true;
+        logger.warn('Could not verify official school forwarding batches for the city queue');
+      }
+    }
+
     ensureAllSubmittedApplicationsHaveStaffRecords();
     const enriched = portalState.individualStaffRecords
       .filter(
@@ -44,20 +105,25 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
           isTestRuntime() ||
           (!isLegacyMockOrTestAppId(r?.applicationId) && !isNonUdnInstitutionRecord(r))
       )
-      .map((r) => ({
-        ...r,
-        schoolPreliminaryStatus:
-          r.schoolPreliminaryStatus === 'school_not_submitted'
+      .map((record) => {
+        const row = cityQueue ? projectCityQueueRow(record) : {
+          ...record,
+          studentApplication: submittedApplication(portalState.studentApplications[record.applicationId]),
+        };
+        return {
+          ...row,
+          officialSchoolForwarding: unavailable ? null : lookup?.(record.applicationId, record.schoolReviewUnitId),
+          schoolPreliminaryStatus: record.schoolPreliminaryStatus === 'school_not_submitted'
             ? 'pending_intake'
-            : r.schoolPreliminaryStatus || 'pending_intake',
-        studentApplication: submittedApplication(portalState.studentApplications[r.applicationId]),
-      }));
+            : record.schoolPreliminaryStatus || 'pending_intake',
+        };
+      });
     res.status(200).json({
       success: true,
       count: enriched.length,
       data: enriched,
     });
-  });
+  }));
 
   router.get('/individual/applications/:id', (req: Request, res: Response): void => {
     ensureAllSubmittedApplicationsHaveStaffRecords();
@@ -159,6 +225,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
   );
 
   router.get('/individual/applications/:id/review-workspace', (req: Request, res: Response): void => {
+    if (req.query.view === 'city-queue' && !authorizeCityQueueRequest(req, res)) return;
     const { id } = req.params;
     const record = portalState.individualStaffRecords.find((r) => r.applicationId === id);
     const studentApplication = portalState.studentApplications[id];

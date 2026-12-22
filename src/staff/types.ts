@@ -248,6 +248,13 @@ export interface StaffApplicationRecord {
   latestOperationalNote: string;
   /** S1/S2 Two-Level Review Architecture & Scope */
   currentReviewStage?: ReviewStage;
+  /** Server-confirmed batch. Absent for no batch, null if verification failed. */
+  officialSchoolForwarding?: {
+    batchId: string;
+    submittedAt: string;
+    documentAvailable: boolean;
+    unitId: string;
+  } | null;
   schoolReviewUnitId?: SchoolReviewUnitId;
   schoolReviewUnitName?: string;
   schoolPreliminaryStatus?: SchoolPreliminaryStatus;

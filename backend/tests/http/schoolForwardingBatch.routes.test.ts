@@ -211,7 +211,20 @@ describe('Backend V2: School Forwarding Batch HTTP Contract & Security Tests (SR
     });
     assert.equal(invalidRes.status, 400);
 
-    // Valid PDF attaches successfully
+    for (const fileUrl of [undefined, 'blob:https://sinhvien5tot.udn.vn/test', 'data:application/pdf;base64,ZmFrZQ==']) {
+      const response = await fetch(`${testBaseUrl}/api/v2/school-forwarding-batch/decision-document`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${udnOfficerToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ seasonId, fileId: 'file-123', fileName: 'decision.pdf', fileSize: 4, fileUrl }),
+      });
+      assert.equal(response.status, 400);
+    }
+
+    // The maximum file size exceeded the old 10 MiB FileReader limit.
+    const pdf = Buffer.alloc(20 * 1024 * 1024, 32);
+    pdf.write('%PDF-1.7\n');
+    pdf.write('%%EOF\n', pdf.length - 6);
+    const fileUrl = 'data:application/pdf;base64,' + pdf.toString('base64');
     const validRes = await fetch(`${testBaseUrl}/api/v2/school-forwarding-batch/decision-document`, {
       method: 'POST',
       headers: {
@@ -227,12 +240,14 @@ describe('Backend V2: School Forwarding Batch HTTP Contract & Security Tests (SR
         signedByTitle: 'Giám đốc Đại học Đà Nẵng',
         fileId: 'file-182-pdf',
         fileName: '182_QD_DHDN_Danh_sach_SV5T.pdf',
-        fileSize: 1048576,
+        fileSize: pdf.length,
+        fileUrl,
       }),
     });
 
     assert.equal(validRes.status, 200);
     const body = (await validRes.json()) as any;
+    assert.ok(body.data.decisionFileUrl === fileUrl);
     assert.equal(body.data.decisionNumber, '182/QĐ-ĐHĐN');
     assert.equal(body.data.decisionFileName, '182_QD_DHDN_Danh_sach_SV5T.pdf');
   });

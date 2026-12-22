@@ -33,6 +33,7 @@ import {
   getCommitteeOperationalSummary,
   isApplicationForwardedToCityScope,
 } from '../../staff/committeeSelectors';
+import { getCityAttentionApplications } from '../../staff/cityAttention';
 import { getCurrentSeason } from '../../staff/adminSelectors';
 import {
   Institution,
@@ -77,6 +78,9 @@ export interface StaffPortalPageProps {
   isToolbarHidden: boolean;
   setIsToolbarHidden: React.Dispatch<React.SetStateAction<boolean>>;
   staffApplications: StaffApplicationRecord[];
+  cityQueueStatus: 'loading' | 'ready' | 'error' | null;
+  cityReviewStatus: 'loading' | 'ready' | 'error' | null;
+  retryCityReview: () => void;
   staffNotifications: StaffNotificationItem[];
   setStaffNotifications: React.Dispatch<
     React.SetStateAction<StaffNotificationItem[]>
@@ -301,6 +305,9 @@ export const StaffPortalPage: React.FC<StaffPortalPageProps> = ({
   isToolbarHidden,
   setIsToolbarHidden,
   staffApplications,
+  cityQueueStatus,
+  cityReviewStatus,
+  retryCityReview,
   staffNotifications,
   setStaffNotifications,
   committeeCasesMap,
@@ -423,14 +430,7 @@ export const StaffPortalPage: React.FC<StaffPortalPageProps> = ({
 
   // Simplified for SRW-4 Business Correction: City reviewers share the City review queue without requiring individual assignment
   const assignedCount = cityScopedApplications.length;
-  const attentionCount = cityScopedApplications.filter(
-    (a) =>
-      a.workflowStatus === 'supplement_returned' ||
-      a.workflowStatus === 'needs_recheck' ||
-      a.workflowStatus === 'assigned_not_started' ||
-      a.workflowStatus === 'unassigned' ||
-      a.isAging
-  ).length;
+  const attentionCount = getCityAttentionApplications(cityScopedApplications)?.length ?? 0;
   const supplementCount = cityScopedApplications.filter(
     (a) =>
       a.workflowStatus === 'supplement_requested' ||
@@ -460,8 +460,8 @@ export const StaffPortalPage: React.FC<StaffPortalPageProps> = ({
           updateBrowserUrl(getPathForStaffRoute(nextRoute));
         }}
         onLogout={handleOpenPublicFromDemo}
-        assignedCount={assignedCount}
-        attentionCount={attentionCount}
+        assignedCount={cityQueueStatus && cityQueueStatus !== 'ready' ? 0 : assignedCount}
+        attentionCount={cityQueueStatus && cityQueueStatus !== 'ready' ? 0 : attentionCount}
         supplementCount={supplementCount}
         unassignedCount={unassignedCount}
         committeeCount={committeeSummary.totalInCommitteeScope}
@@ -512,6 +512,25 @@ export const StaffPortalPage: React.FC<StaffPortalPageProps> = ({
               updateBrowserUrl('/staff/results');
             }}
           />
+        ) : (staffRouteId === 'applications' || staffRouteId === 'attention') && cityQueueStatus && cityQueueStatus !== 'ready' ? (
+          <p className="p-8" role={cityQueueStatus === 'error' ? 'alert' : 'status'}>
+            {cityQueueStatus === 'error'
+              ? 'Không tải được danh sách hồ sơ. Vui lòng tải lại trang.'
+              : staffRouteId === 'attention'
+                ? 'Đang tải hồ sơ đã chuyển chính thức…'
+                : 'Đang tải danh sách hồ sơ cá nhân…'}
+          </p>
+        ) : staffRouteId === 'application_review' && cityReviewStatus && cityReviewStatus !== 'ready' ? (
+          <div className="p-8">
+            {cityReviewStatus === 'error' ? (
+              <>
+                <p role="alert">Không tải được chi tiết hồ sơ.</p>
+                <button type="button" className="mt-3 text-[#0D78AE] underline" onClick={retryCityReview}>
+                  Thử lại
+                </button>
+              </>
+            ) : <p role="status">Đang tải hồ sơ và minh chứng…</p>}
+          </div>
         ) : staffRouteId === 'application_review' ? (
           <OfficerReviewWorkspace
             key={`${selectedStaffAppId}-${activeOfficerScenarioId}-${scenarioResetKey}`}
@@ -568,6 +587,7 @@ export const StaffPortalPage: React.FC<StaffPortalPageProps> = ({
           />
         ) : (
           <StaffBackofficeViews
+            key={staffRouteId === 'attention' ? 'attention' : 'backoffice'}
             currentUser={staffUser}
             activeRouteId={staffRouteId}
             applications={effectiveStaffApplications}
