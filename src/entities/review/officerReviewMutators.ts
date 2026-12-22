@@ -25,6 +25,8 @@ import {
 import {
   getDeclarationsForRequirement,
   getScopeKey,
+  hasActiveSupplement,
+  isReturnedSchoolSupplement,
 } from '../../staff/reviewSelectors';
 import { SupplementRequestFormPayload } from '../../staff/components/review/SupplementRequestFormModal';
 
@@ -125,13 +127,21 @@ export function buildUpdateScopeStatusMutation(
     },
   };
 
-  // LEAN-3: Automatically resolve any active or returned supplement request targeting this scope upon reassessment
+  const isSchoolStage =
+    prevWs.reviewStage === 'SCHOOL' ||
+    currentUser.primaryRole === 'SCHOOL_OFFICER';
+
   const wasSupplemented =
     existing?.status === 'needs_supplement' ||
     existing?.status === 'supplement_returned' ||
     Boolean(existing?.supplementDiff);
 
   const nextSupplementRequests = (prevWs.supplementRequests || []).map((r) => {
+    if (isSchoolStage) {
+      if ((nextStatus !== 'suitable' && nextStatus !== 'unsuitable') ||
+          !isReturnedSchoolSupplement(prevWs, r, scope)) return r;
+      return { ...r, status: 'completed' as const, staffStatus: 'resumed_review' as const, completedAt: nowStr };
+    }
     const isTarget =
       isMatchingDeclarationId(r.declarationId, scope.declarationId) ||
       (!scope.declarationId && (isMatchingRequirementId(r.requirementId, scope.requirementId) || r.criterionId === scope.criterionId));
@@ -197,10 +207,6 @@ export function buildUpdateScopeStatusMutation(
   const remainingActiveSupplements = nextSupplementRequests.filter(
     (r) => r.status === 'active'
   ).length;
-
-  const isSchoolStage =
-    prevWs.reviewStage === 'SCHOOL' ||
-    currentUser.primaryRole === 'SCHOOL_OFFICER';
 
   const nextWs: ApplicationReviewWorkspaceState = {
     ...prevWs,
@@ -415,6 +421,10 @@ export function buildSendSupplementMutation(
   schoolReviewUnitName?: string,
   createdSupplementId?: string
 ): OfficerWorkspaceMutationResult {
+  if (isSchoolStage && createdSupplementId && prevWs.supplementRequests.some(r => r.id === createdSupplementId)) {
+    // A refresh can already include this request, even its reply, before the POST completes.
+    return { nextWorkspace: prevWs };
+  }
   const critToken = CRITERIA[payload.scope.criterionId];
   const critDef = CRITERIA_DEFINITIONS[payload.scope.criterionId];
   let reqTitle = payload.scope.requirementId;
@@ -582,6 +592,9 @@ export function buildContinueAfterSupplementMutation(
   };
 
   const nextSupplementRequests = prevWs.supplementRequests.map((r) => {
+    if (prevWs.reviewStage === 'SCHOOL' || currentUser.primaryRole === 'SCHOOL_OFFICER') {
+      return isReturnedSchoolSupplement(prevWs, r, scope) ? { ...r, staffStatus: 'resumed_review' as const } : r;
+    }
     if (
       r.declarationId === scope.declarationId ||
       (!scope.declarationId && r.requirementId === scope.requirementId)
@@ -650,6 +663,24 @@ export function buildCompleteCriterionMutation(
   };
 }
 
+function supplementsAfterConclusion(
+  workspace: ApplicationReviewWorkspaceState,
+  stage: ReviewStage,
+  completedAt: string,
+  criterionId?: CriterionDefinition['id']
+) {
+  return (workspace.supplementRequests || []).map((r) => {
+    if (criterionId && r.criterionId !== criterionId) return r;
+    const resume = stage === 'SCHOOL'
+      ? isReturnedSchoolSupplement(workspace, r)
+      : r.status === 'active' || (r.status as string) === 'responded' ||
+        r.staffStatus === 'waiting_student' || r.staffStatus === 'student_returned';
+    return resume
+      ? { ...r, status: 'completed' as const, staffStatus: 'resumed_review' as const, completedAt }
+      : r;
+  });
+}
+
 export function buildCompleteApplicationMutation(
   prevWs: ApplicationReviewWorkspaceState,
   currentUser: StaffUser,
@@ -696,22 +727,11 @@ export function buildCompleteApplicationMutation(
     }
   }
 
-  const nextSupplementRequests = (prevWs.supplementRequests || []).map((r) =>
-    r.status === 'active' ||
-    (r.status as string) === 'responded' ||
-    r.staffStatus === 'waiting_student' ||
-    r.staffStatus === 'student_returned'
-      ? {
-          ...r,
-          status: 'completed' as const,
-          staffStatus: 'resumed_review' as const,
-          completedAt: nowStr,
-        }
-      : r
-  );
+  const nextSupplementRequests = supplementsAfterConclusion(prevWs, stage, nowStr);
 
   const nextScopeRecords = { ...(prevWs.scopeRecords || {}) };
   for (const [key, rec] of Object.entries(nextScopeRecords)) {
+    if (isSchoolStage && hasActiveSupplement(prevWs, rec)) continue;
     if (
       rec.status === 'needs_supplement' ||
       rec.status === 'supplement_returned'
@@ -810,23 +830,11 @@ export function buildRecordCriterionConclusionMutation(
     [critId]: true,
   };
 
-  const nextSupplementRequests = (prevWs.supplementRequests || []).map((r) =>
-    r.criterionId === critId &&
-    (r.status === 'active' ||
-      (r.status as string) === 'responded' ||
-      r.staffStatus === 'waiting_student' ||
-      r.staffStatus === 'student_returned')
-      ? {
-          ...r,
-          status: 'completed' as const,
-          staffStatus: 'resumed_review' as const,
-          completedAt: nowStr,
-        }
-      : r
-  );
+  const nextSupplementRequests = supplementsAfterConclusion(prevWs, stage, nowStr, critId);
 
   const nextScopeRecords = { ...(prevWs.scopeRecords || {}) };
   for (const [key, rec] of Object.entries(nextScopeRecords)) {
+    if (stage === 'SCHOOL' && hasActiveSupplement(prevWs, rec)) continue;
     if (
       rec.criterionId === critId &&
       (rec.status === 'needs_supplement' || rec.status === 'supplement_returned')

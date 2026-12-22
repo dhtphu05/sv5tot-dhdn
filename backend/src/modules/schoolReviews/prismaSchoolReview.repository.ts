@@ -552,9 +552,20 @@ export class PrismaSchoolReviewRepository implements ISchoolReviewRepository {
         where: { id: data.supplementRequestId },
         select: { individualApplicationId: true },
       });
+      const [app] = await tx.$queryRaw`
+        SELECT id FROM "IndividualApplication"
+        WHERE id = ${req.individualApplicationId} AND "currentReviewStage" = 'SCHOOL_PRELIMINARY'
+          AND "forwardingBatchId" IS NULL FOR UPDATE`;
+      if (!app) throw ApiError.conflict('Hồ sơ không còn ở cấp Trường.', 'APPLICATION_ALREADY_FORWARDED');
+      const openSupplementCount = await tx.supplementRequest.count({
+        where: { individualApplicationId: req.individualApplicationId, stage: 'SCHOOL', status: 'OPEN' },
+      });
       await tx.individualApplication.update({
         where: { id: req.individualApplicationId },
-        data: { schoolPreliminaryStatus: 'SCHOOL_SUPPLEMENT_RESUBMITTED' },
+        data: {
+          openSupplementCount,
+          schoolPreliminaryStatus: openSupplementCount ? 'SCHOOL_SUPPLEMENT_REQUESTED' : 'SCHOOL_SUPPLEMENT_RESUBMITTED',
+        },
       });
       return tx.supplementResponse.create({ data });
     });

@@ -174,6 +174,64 @@ describe('Individual review workspace stages', () => {
     assert.equal(record?.supplementSummary?.activeStatus, 'waiting_student');
   });
 
+  for (const final of [false, true]) {
+    it('acknowledges only the saved school return on ' + (final ? 'final completion' : 'criterion grade'), async () => {
+      const id = 'WORKSPACE-RETURNED-' + final;
+      seed(id, 'SCHOOL');
+      const app = portalState.studentApplications[id];
+      const staff = portalState.individualStaffRecords.find(r => r.applicationId === id)!;
+      const reply = { id: 'real-reply', attachedEvidenceIds: ['new-file'], respondedAt: '2026-12-19T09:16:00Z' };
+      const returned = { id: 'req1', criterionId: 'academic', status: 'active', originatingReviewStage: 'SCHOOL',
+        staffStatus: 'student_returned', responses: [reply], studentExplanation: 'sent' };
+      const waiting = { ...returned, id: 'req2', status: 'active', staffStatus: 'waiting_student', responses: [] };
+      const requests = final ? [returned] : [returned, waiting];
+      app.supplementRequests = requests;
+      app.pendingRevision = { criteria: ['draft'] };
+      staff.workspaceState.supplementRequests = requests;
+      const now = '22/12/2026 · 20:27';
+      const workspaceState = {
+        reviewStage: 'SCHOOL', criterionCompletedMap: fiveCriteria,
+        criterionConclusions: Object.fromEntries(Object.keys(fiveCriteria)
+          .map(k => [k, { stage: 'SCHOOL', conclusion: 'pass', concludedAt: now }])),
+        completedAt: final ? now : undefined,
+        supplementRequests: requests.map(r => ({ ...r, status: 'completed', staffStatus: 'resumed_review', completedAt: now })),
+      };
+      const stale = { ...workspaceState, supplementRequests: [{ ...workspaceState.supplementRequests[0], responses: [] }] };
+      const previous = structuredClone(staff);
+      const staleResponse = await sync(id, 'SCHOOL_OFFICER', 'SCHOOL', { workspaceState: stale });
+      if (final) {
+        assert.equal(staleResponse.status, 409);
+        assert.deepEqual(portalState.individualStaffRecords.find(r => r.applicationId === id), previous);
+      }
+      assert.equal(portalState.studentApplications[id].supplementRequests[0].staffStatus, 'student_returned');
+      for (const ws of [workspaceState, workspaceState, { ...workspaceState, supplementRequests: requests }]) {
+        const response = await sync(id, 'SCHOOL_OFFICER', 'SCHOOL', { workspaceState: ws });
+        assert.equal(response.status, 200);
+        const { data } = await response.json();
+        const saved = portalState.studentApplications[id];
+        const rows = saved.supplementRequests;
+        assert.equal(rows[0].staffStatus, 'resumed_review');
+        assert.deepEqual(rows[0].responses, [reply]);
+        assert.deepEqual(rows[1], final ? undefined : waiting);
+        assert.deepEqual(saved.pendingRevision, { criteria: ['draft'] });
+        assert.deepEqual(data.workspaceState.supplementRequests, rows);
+        assert.equal(data.supplementSummary?.activeStatus ?? null, final ? null : 'waiting_student');
+        assert.equal(data.schoolPreliminaryStatus, final ? 'preliminary_completed' : 'supplement_requested');
+      }
+    });
+  }
+
+  it('rejects a mismatched unit before accepting any review history or acknowledgements', async () => {
+    const id = 'WORKSPACE-WRONG-UNIT';
+    seed(id, 'SCHOOL');
+    const record = portalState.individualStaffRecords.find(row => row.applicationId === id)!;
+    record.schoolReviewUnitId = 'unit-other';
+    const before = structuredClone(record);
+    const response = await sync(id, 'SCHOOL_OFFICER', 'SCHOOL');
+    assert.equal(response.status, 403);
+    assert.deepEqual(portalState.individualStaffRecords.find(row => row.applicationId === id), before);
+  });
+
   it('rejects a school supplement that was never created by the server', async () => {
     const id = 'WORKSPACE-STALE-SCHOOL-SUPPLEMENT';
     const beforeState = seed(id, 'SCHOOL');

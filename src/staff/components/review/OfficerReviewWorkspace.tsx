@@ -478,6 +478,7 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
   } = useOfficerReviewMutations({
     currentUser,
     applicationRecord,
+    workspaceState,
     studentApp,
     activeCriterionId,
     selectedScope,

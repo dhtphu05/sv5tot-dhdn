@@ -225,3 +225,124 @@ test('a separate school request 4.6s later never consumes or blocks the official
     assert.deepEqual([...result.ids], [target.id]);
   }
 });
+
+const reply = { id: 'r1', respondedAt: '2026-12-19T09:16:00Z', attachedEvidenceIds: ['newest'] };
+const source = { ...db, status: 'RESUBMITTED', responses: [reply] };
+const returnedCopy = { ...target, staffStatus: 'student_returned', responses: [reply], studentExplanation: 'sent' };
+const reviewedCopy = { ...old, status: 'completed', staffStatus: 'resumed_review', completedAt: '19/12/2026 · 06:31' };
+const completedSchool = {
+  reviewStage: 'SCHOOL', completedAt: '22/12/2026 · 20:27',
+  historyEvents: [{ id: 'hist-complete-1797946067444', timestamp: '22/12/2026 · 20:27' }],
+  criterionCompletedMap: { ethics: true, academic: true, physical: true, volunteer: true, integration: true },
+  criterionConclusions: Object.fromEntries(['ethics','academic','physical','volunteer','integration']
+    .map(k => [k, { stage: 'SCHOOL', conclusion: 'pass' }])),
+};
+const dbReturn = { ...returnedCopy, status: 'completed' };
+
+test('a verified school regrade after a reply survives reload, stale saves and another reload', () => {
+  const staff = [reviewedCopy, returnedCopy];
+  const hydrated = mergePortalSupplementRequests(staff, [dbReturn], [source], staff, completedSchool);
+  const synced = syncWaitingSchoolCopies(staff, hydrated, [source]);
+  const saved = mergeSavedSchoolSupplementRequests([old, target], hydrated, synced, staff);
+  const reloaded = mergePortalSupplementRequests(JSON.parse(JSON.stringify(saved)), [dbReturn], [source]);
+  for (const rows of [hydrated, synced, saved, reloaded]) {
+    assert.equal(rows.length, 2);
+    assert.ok(rows.every(r => r.staffStatus === 'resumed_review' && r.status === 'completed'));
+    assert.deepEqual(rows.find(r => r.id === target.id)?.responses, [reply]);
+    assert.equal(rows.find(r => r.id === target.id)?.studentExplanation, 'sent');
+  }
+  const summary = { activeStatus: 'student_returned', latestRequest: returnedCopy, requestCount: 2 };
+  assert.equal(syncWaitingSchoolSummary(summary, staff, synced).activeStatus, null);
+  const pending = { ...target, id: 'sibling' };
+  assert.equal(syncWaitingSchoolSummary(summary, staff, [...synced, pending]).latestRequest.id, 'sibling');
+});
+
+test('an old grade cannot absorb a newer, ambiguous or unverified student return', () => {
+  const latest = { ...source, responses: [{ ...reply, respondedAt: '2026-12-22T15:00:00Z' }] };
+  const original = [reviewedCopy, returnedCopy];
+  for (const [sources, workspace] of [
+    [[latest], completedSchool],
+    [[source], { ...completedSchool, completedAt: undefined }],
+    [[source], { ...completedSchool, reviewStage: 'CITY' }],
+    [[source], { ...completedSchool, criterionConclusions: {} }],
+    [[source], { ...completedSchool, historyEvents: [] }],
+    [[source, { ...source, id: 'other' }], completedSchool],
+    [[{ ...source, stage: 'CITY' }], completedSchool],
+  ] as const) {
+    const rows = mergePortalSupplementRequests(original, [{ ...dbReturn, responses: sources[0].responses }],
+      [...sources], original, workspace);
+    const fresh = mergeSavedSchoolSupplementRequests([], rows, original).find(r => r.id === target.id);
+    assert.equal(fresh?.staffStatus, 'student_returned');
+    assert.equal(fresh?.status, 'completed');
+    assert.deepEqual(fresh?.responses, sources[0].responses);
+  }
+});
+
+test('a genuine returned pair is shown once, while both IDs and a fresh OPEN request survive', () => {
+  const alias = { ...old, status: 'completed', staffStatus: 'student_returned' };
+  const sibling = { ...target, id: 'sibling' };
+  const rows = mergePortalSupplementRequests([alias, returnedCopy, sibling], [dbReturn, sibling],
+    [source, { ...db, id: sibling.id, requestedAt: new Date(1797438499999) }]);
+  assert.equal(rows.length, 3);
+  assert.deepEqual(schoolRequestsForDisplay(rows).map(r => r.id), [target.id, sibling.id]);
+});
+
+test('only requests actually waiting for the student count, including a legacy staff-only sibling', async () => {
+  const { countWaitingSupplements } = await import('../../src/modules/domainPortal/domainPortal.individual.sync');
+  const hydrated = mergePortalSupplementRequests([old], [target], [db]);
+  assert.equal(countWaitingSupplements(hydrated, [old, target]), 1);
+  assert.equal(countWaitingSupplements([returnedCopy], [{ ...target, id: 'separate' }]), 1);
+  assert.equal(countWaitingSupplements([returnedCopy], [target]), 0);
+  assert.equal(countWaitingSupplements([reviewedCopy, { ...target, resolutionStatus: 'CANCELLED' }]), 0);
+});
+
+test('grading the single visible return retires its verified alias even after saving JSON', async () => {
+  const { acknowledgeSchoolReturns } = await import('../../src/modules/domainPortal/domainPortal.schoolSupplementSync');
+  const prior = { ...old, staffStatus: 'student_returned', status: 'completed' };
+  const rows = mergePortalSupplementRequests([prior, returnedCopy], [dbReturn], [source]);
+  const workspace = { ...completedSchool, supplementRequests: schoolRequestsForDisplay(rows)
+    .map(r => ({ ...r, completedAt: completedSchool.completedAt, staffStatus: 'resumed_review' })) };
+  const result = acknowledgeSchoolReturns(mergeSavedSchoolSupplementRequests([], rows), workspace);
+  assert.ok(result.every(r => r.staffStatus === 'resumed_review'));
+  const hydrated = mergePortalSupplementRequests(JSON.parse(JSON.stringify(result)), [dbReturn], [source]);
+  assert.ok(hydrated.every(r => r.staffStatus === 'resumed_review'));
+  assert.deepEqual(hydrated.find(r => r.id === target.id)?.responses, [reply]);
+});
+
+test('a later response supersedes a saved reviewed copy and cannot be hidden on reload', () => {
+  const reviewed = { ...dbReturn, status: 'completed', staffStatus: 'resumed_review' };
+  const latest = { ...reply, id: 'reply-2', respondedAt: '2026-12-23T07:00:00Z' };
+  const responses = [reply, latest];
+  const staff = [reviewedCopy, reviewed];
+  const dbRows = [{ ...source, responses }];
+  const rows = mergePortalSupplementRequests(staff, [{ ...dbReturn, responses }], dbRows, staff, completedSchool);
+  const synced = syncWaitingSchoolCopies(staff, rows, dbRows);
+  for (const list of [rows, synced, mergeSavedSchoolSupplementRequests([], rows, staff)]) {
+    const current = list.find(r => r.id === target.id);
+    assert.equal(current?.staffStatus, 'student_returned');
+    assert.deepEqual(current?.responses, responses);
+  }
+});
+
+test('legacy approval cannot be borrowed from another unit, officer or inconsistent saved target', () => {
+  const request = { ...source, requestedByUserId: 'officer' };
+  const workspace = { ...completedSchool, reviewUnitId: 'school' };
+  for (const mismatch of [{ requestingOfficerId: 'other' }, { requestingReviewUnitId: 'other' },
+    { requirementId: 'different-target' }]) {
+    const staff = [reviewedCopy, returnedCopy];
+    const rows = mergePortalSupplementRequests([{ ...reviewedCopy, ...mismatch }, returnedCopy],
+      [dbReturn], [request], staff, workspace);
+    assert.equal(rows.find(r => r.id === target.id)?.staffStatus, 'student_returned');
+  }
+});
+
+test('repaired return restores only its verified school grade and never masks a waiting sibling', async () => {
+  const { reviewedSchoolCriteria } = await import('../../src/modules/domainPortal/domainPortal.individual.sync');
+  const previous = [reviewedCopy, returnedCopy];
+  const next = mergePortalSupplementRequests(previous, [dbReturn], [source], previous, completedSchool);
+  const academic = { criterionId: 'academic', status: 'supplement_returned', noteSummary: 'saved', evidenceCount: 41 };
+  const other = { ...academic, criterionId: 'ethics' };
+  const criteria = [academic, other];
+  assert.deepEqual(reviewedSchoolCriteria(criteria, completedSchool, previous, next), [{ ...academic, status: 'reviewed' }, other]);
+  assert.deepEqual(reviewedSchoolCriteria(criteria, completedSchool, previous, [...next, { ...target, id: 'another' }]), criteria);
+});

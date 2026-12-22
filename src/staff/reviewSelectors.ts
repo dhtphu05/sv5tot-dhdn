@@ -958,13 +958,41 @@ export function hasActiveSupplement(
   return Boolean(getActiveSupplementForScope(workspace, scope));
 }
 
+type WorkspaceSupplement = ApplicationReviewWorkspaceState['supplementRequests'][number];
+
+function matchesSchoolScope(
+  applicationId: string,
+  request: WorkspaceSupplement,
+  scope: Partial<SelectedReviewScope>
+) {
+  const prefix = applicationId + '__';
+  const declaration = (id?: string | null) => id?.startsWith(prefix) ? id.slice(prefix.length) : id || '';
+  return request.criterionId === scope.criterionId &&
+    (request.requirementId || '') === (scope.requirementId || '') &&
+    declaration(request.declarationId) === declaration(scope.declarationId);
+}
+
+export function isReturnedSchoolSupplement(
+  workspace: ApplicationReviewWorkspaceState,
+  request: WorkspaceSupplement,
+  scope?: SelectedReviewScope
+): boolean {
+  if (request.resolutionStatus || request.status === 'cancelled' ||
+      (request.originatingReviewStage && request.originatingReviewStage !== 'SCHOOL') ||
+      (request.requestingReviewUnitId && workspace.reviewUnitId &&
+        request.requestingReviewUnitId !== workspace.reviewUnitId)) return false;
+  const returned = request.staffStatus === 'student_returned' ||
+    (request.staffStatus === 'resumed_review' && !request.completedAt &&
+      Boolean(request.respondedAt || request.returnedAt ||
+        ('responses' in request && Array.isArray(request.responses) && request.responses.length)));
+  return returned && (!scope || matchesSchoolScope(workspace.applicationId, request, scope));
+}
+
 export function getActiveSupplementForScope(
   workspace: ApplicationReviewWorkspaceState,
   scope?: Partial<SelectedReviewScope>
 ) {
   if (!workspace?.supplementRequests) return undefined;
-  const prefix = workspace.applicationId + '__';
-  const declaration = (id?: string | null) => id?.startsWith(prefix) ? id.slice(prefix.length) : id || '';
   return workspace.supplementRequests.find((req) => {
     if (req.staffStatus !== 'waiting_student') return false;
     if (!workspace.reviewStage || workspace.reviewStage === 'SCHOOL') {
@@ -972,11 +1000,7 @@ export function getActiveSupplementForScope(
       if (req.originatingReviewStage && req.originatingReviewStage !== 'SCHOOL') return false;
       if (!scope) return true;
       // A school recall targets one request, never the first child of a requirement.
-      return (
-        req.criterionId === scope.criterionId &&
-        (req.requirementId || '') === (scope.requirementId || '') &&
-        declaration(req.declarationId) === declaration(scope.declarationId)
-      );
+      return matchesSchoolScope(workspace.applicationId, req, scope);
     }
     if (req.status !== 'active') return false;
     if (!scope) return true;
