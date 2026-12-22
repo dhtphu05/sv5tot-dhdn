@@ -14,6 +14,9 @@ import type {
 import { dbManager } from '../../shared/database/prismaClient';
 import { getEnvironment } from '../../config/environment';
 import { ApiError } from '../../shared/errors/apiError';
+import { confirmedAfterReturn } from '../domainPortal/domainPortal.individual.sync';
+import { isWaiting, requestAliases } from '../domainPortal/domainPortal.supplementTarget';
+import { mergeSavedSchoolSupplementRequests } from '../domainPortal/domainPortal.schoolSupplementSync';
 import {
   portalState,
   savePortalStateToDisk,
@@ -21,6 +24,57 @@ import {
   isLegacyMockOrTestAppId,
   isNonUdnInstitutionRecord,
 } from '../domainPortal/domainPortal.state';
+
+const schoolSupplements = {
+  where: { stage: 'SCHOOL', track: 'INDIVIDUAL' },
+  select: {
+    id: true, status: true, stage: true, requestedAt: true, requestedByUserId: true, requestReason: true,
+    criterionOrReqCode: true, targetDeclarationId: true, targetEvidenceLinkId: true,
+    responses: { select: { id: true, respondedAt: true } },
+  },
+};
+
+type Row = Record<string, any>;
+
+// The cached count can lag both student submissions and the last school grade.
+// Confirm actual pending requests first. Never waive an unexplained positive count.
+function hasPendingSchoolSupplement(app: Row, staff?: Row) {
+  const student = portalState.studentApplications[app.applicationCode || app.id];
+  const rows = mergeSavedSchoolSupplementRequests([], student?.supplementRequests,
+    staff?.workspaceState?.supplementRequests).filter(r => r.originatingReviewStage !== 'CITY');
+  if (rows.some(isWaiting) || ['pending_student', 'waiting_student'].includes(staff?.supplementSummary?.activeStatus)) {
+    return true;
+  }
+  const sources: Row[] = app.supplementRequests || [];
+  const byId = new Map(rows.map(r => [r.id, r]));
+  const aliases = requestAliases(rows, sources);
+  // Student history can include old responses no longer present in the school workspace.
+  const awaitingReview = new Set((staff?.workspaceState?.supplementRequests || [])
+    .filter((r: Row) => r.staffStatus === 'student_returned' && r.originatingReviewStage !== 'CITY')
+    .map((r: Row) => r.id));
+  for (const source of sources) {
+    if (source.status === 'RESUBMITTED' && source.responses?.length && awaitingReview.has(source.id) &&
+        byId.get(source.id)?.staffStatus === 'student_returned' &&
+        !confirmedAfterReturn(staff?.workspaceState, source)) return true;
+    if (source.status !== 'OPEN') continue;
+    // Older clients stored a second id. Only a proven, already retired pair is exempt.
+    const legacy = rows.find(r => aliases.get(r.id) === source.id);
+    const copy = byId.get(source.id);
+    if (!legacy || legacy.requestingOfficerId !== source.requestedByUserId ||
+        legacy.requestingReviewUnitId !== app.schoolReviewUnitId || legacy.status !== 'completed' ||
+        legacy.staffStatus !== 'resumed_review' || copy?.staffStatus !== 'closed' ||
+        copy.status !== 'completed' || source.responses?.length !== 0) return true;
+  }
+  if (!app.openSupplementCount) return false;
+  const confirmed = sources.filter(source => {
+    const copy = byId.get(source.id);
+    return copy?.status === 'completed' &&
+      (source.status === 'RESUBMITTED' ? copy.staffStatus === 'resumed_review' :
+        ['CANCELLED', 'RESOLVED_SATISFIED', 'RESOLVED_UNSATISFIED'].includes(source.status) &&
+          copy.staffStatus === 'closed');
+  });
+  return rows.some(r => r.staffStatus === 'student_returned') || confirmed.length < app.openSupplementCount;
+}
 
 export class PrismaSchoolForwardingBatchRepository implements ISchoolForwardingBatchRepository {
   private async getClient() {
@@ -366,6 +420,7 @@ export class PrismaSchoolForwardingBatchRepository implements ISchoolForwardingB
         schoolReviewUnitId: true,
         schoolPreliminaryStatus: true,
         openSupplementCount: true,
+        supplementRequests: schoolSupplements,
         forwardingBatchId: true,
       },
     });
@@ -433,7 +488,7 @@ export class PrismaSchoolForwardingBatchRepository implements ISchoolForwardingB
         continue;
       }
 
-      if (app.openSupplementCount > 0) {
+      if (hasPendingSchoolSupplement(app, portalMap.get(app.applicationCode) || portalMap.get(app.id))) {
         invalidIds.push(appId);
         reasons.push(`Hồ sơ ${appId} đang có yêu cầu bổ sung minh chứng chưa hoàn tất`);
         continue;
@@ -466,6 +521,7 @@ export class PrismaSchoolForwardingBatchRepository implements ISchoolForwardingB
       },
       include: {
         institution: true,
+        supplementRequests: schoolSupplements,
       },
     });
     const dbApplications = rawDbApplications.filter((a: any) => {
@@ -550,10 +606,7 @@ export class PrismaSchoolForwardingBatchRepository implements ISchoolForwardingB
       const portalRec = (portalState?.individualStaffRecords || []).find(
         (r: any) => r.applicationId === app.id || r.applicationId === app.applicationCode
       );
-      const hasOpenSupplement = portalRec
-        ? portalRec.supplementSummary?.activeStatus === 'pending_student' ||
-          portalRec.supplementSummary?.activeStatus === 'waiting_student'
-        : app.openSupplementCount > 0;
+      const hasOpenSupplement = hasPendingSchoolSupplement(app, portalRec);
       const isSelectedInDraft =
         draftSelectedSet.size === 0 ||
         draftSelectedSet.has(app.id) ||

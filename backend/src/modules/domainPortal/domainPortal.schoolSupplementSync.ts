@@ -5,7 +5,21 @@ export function submittedApplication(application?: Record<string, unknown>) {
 }
 
 // Portal snapshots include legacy requests alongside canonical school requests.
-type PortalRequest = Record<string, unknown> & { id: string };
+// A JSON client cannot forge this association. Hydration rebuilds it from database rows.
+export const legacyRequestId = Symbol('legacyRequestId');
+type PortalRequest = Record<string, unknown> & { id: string; [legacyRequestId]?: string };
+
+export function hasSeenReturn(row: Record<string, unknown>, seen?: Record<string, unknown>): boolean {
+  if (!seen) return false;
+  if (Array.isArray(row.responses) && row.responses.length) {
+    return row.responses.every(reply => reply?.id && Array.isArray(seen.responses) &&
+      seen.responses.some(copy => copy?.id === reply.id && (
+        copy.respondedAt === reply.respondedAt || new Date(copy.respondedAt).getTime() === new Date(reply.respondedAt).getTime()
+      )));
+  }
+  return Boolean(row.respondedAt && row.respondedAt === seen.respondedAt &&
+    row.studentExplanation === seen.studentExplanation);
+}
 
 // Both student returns and staff recalls replace this application's portal snapshot.
 const pendingWrites = new Map<string, Promise<void>>();
@@ -46,12 +60,16 @@ export function mergeSavedSchoolSupplementRequests(
     if (!Array.isArray(list)) continue;
     for (const request of list.filter(isPortalRequest)) {
       const saved = requests.get(request.id);
-      if (!saved || lifecycleRank(request) >= lifecycleRank(saved)) {
+      const newerReply = saved?.staffStatus === 'student_returned' && request.staffStatus === 'resumed_review' &&
+        Array.isArray(saved.responses) && saved.responses.length && !hasSeenReturn(saved, request);
+      if (!newerReply && (!saved || lifecycleRank(request) >= lifecycleRank(saved))) {
         const keepReplies = Array.isArray(saved?.responses) && saved.responses.length &&
-          Array.isArray(request.responses) && !request.responses.length;
+          (!Array.isArray(request.responses) || !request.responses.length || !hasSeenReturn(saved, request));
         requests.set(request.id, {
           ...saved, ...request,
           ...(keepReplies && { responses: saved.responses }),
+          ...(request.staffStatus === 'student_returned' && request.status === 'active' &&
+            request.originatingReviewStage !== 'CITY' && { status: 'completed' }),
           ...(request.resolutionStatus === 'CANCELLED' && { status: 'completed', staffStatus: 'closed' }),
         });
       }
@@ -70,6 +88,35 @@ export function mergeSavedSchoolSupplementRequests(
         .map((key) => [key, browserCopy?.[key]])
     );
     return { ...request, ...presentation };
+  });
+}
+
+// A grade can acknowledge only the return actually visible to that officer. A stale
+// tab may carry a completed criterion but never have received the student's reply.
+export function acknowledgeSchoolReturns(saved: PortalRequest[], workspace: Record<string, any> | undefined) {
+  if (workspace?.reviewStage !== 'SCHOOL' || !Array.isArray(workspace.supplementRequests)) return saved;
+  const incoming = new Map<string, PortalRequest>(workspace.supplementRequests.filter(isPortalRequest)
+    .map((row: PortalRequest) => [row.id, row]));
+  const reviewed = new Map<string, string>();
+  for (const row of saved) {
+    if (row.originatingReviewStage === 'CITY' || row.staffStatus !== 'student_returned' ||
+        row.resolutionStatus || typeof row.criterionId !== 'string') continue;
+    const seen = incoming.get(row.id);
+    const grade = workspace.criterionConclusions?.[row.criterionId];
+    if (!seen || seen.staffStatus !== 'resumed_review' || seen.status !== 'completed' ||
+        seen.criterionId !== row.criterionId || typeof seen.completedAt !== 'string' || !seen.completedAt ||
+        !workspace.criterionCompletedMap?.[row.criterionId] || grade?.stage !== 'SCHOOL' ||
+        !['pass', 'fail'].includes(grade.conclusion) ||
+        (seen.completedAt !== grade.concludedAt && seen.completedAt !== workspace.completedAt)) continue;
+    if (!hasSeenReturn(row, seen)) continue;
+    reviewed.set(row.id, seen.completedAt);
+    const legacy = row[legacyRequestId];
+    if (legacy) reviewed.set(legacy, seen.completedAt);
+  }
+  return saved.map(row => {
+    const completedAt = reviewed.get(row.id);
+    return completedAt && row.staffStatus === 'student_returned' && !row.resolutionStatus
+      ? { ...row, status: 'completed', staffStatus: 'resumed_review', completedAt, reviewedReturnAt: new Date().toISOString() } : row;
   });
 }
 

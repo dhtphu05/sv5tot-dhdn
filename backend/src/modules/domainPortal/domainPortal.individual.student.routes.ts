@@ -173,7 +173,8 @@ function relationalSupplementRequests(app: Record<string, any>, dbSups: Record<s
 
 function studentRequestsForDisplay(rows: Record<string, any>[], sources: Record<string, any>[]) {
   const aliases = requestAliases(rows, sources);
-  return rows.filter(r => !aliases.has(r.id) || !isWaiting(r));
+  return rows.filter(r => !aliases.has(r.id) || (!isWaiting(r) && !(r.staffStatus === 'student_returned' &&
+    rows.some(other => other.id === aliases.get(r.id) && other.staffStatus === 'student_returned'))));
 }
 
 export function registerIndividualStudentPortalRoutes(
@@ -251,7 +252,7 @@ export function registerIndividualStudentPortalRoutes(
           app.supplementRequests = studentRequestsForDisplay(
             mergePortalSupplementRequests(app.supplementRequests, relationalSupplementRequests(app, dbSups), dbSups), dbSups
           );
-          if (app.supplementRequests.some((request: Record<string, any>) => request.status === 'active')) {
+          if (app.supplementRequests.some(isWaiting)) {
             app.status = 'supplement_required';
             app.schoolPreliminaryStatus = 'SCHOOL_SUPPLEMENT_REQUESTED';
           }

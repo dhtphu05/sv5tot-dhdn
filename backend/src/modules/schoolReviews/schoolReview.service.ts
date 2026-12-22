@@ -35,7 +35,7 @@ import type { PaginatedResult } from '../../shared/query/pagination';
 import type { IEmailService } from '../../shared/email/email.types';
 import { logger } from '../../shared/logging/logger';
 import { resolveCriterionName } from '../../shared/email/emailTemplates';
-import { deadlineFields, matchesSchoolAlias, requestAliases } from '../domainPortal/domainPortal.supplementTarget';
+import { deadlineFields, isWaiting, matchesSchoolAlias, requestAliases } from '../domainPortal/domainPortal.supplementTarget';
 import { submittedApplication, withSchoolSupplementLock } from '../domainPortal/domainPortal.schoolSupplementSync';
 import { recallSchoolSupplement } from './schoolSupplementRecall';
 
@@ -531,7 +531,7 @@ export class SchoolReviewService {
       ? closeCopies(latestStaff.workspaceState.supplementRequests) : undefined;
     const remaining = [...(staffRequests || []), ...(studentRequests || [])]
       .filter(r => r.originatingReviewStage !== 'CITY' && !r.resolutionStatus);
-    const waiting = remaining.find(r => r.staffStatus === 'waiting_student' || r.status === 'active');
+    const waiting = remaining.find(isWaiting);
     const returned = remaining.find(r => r.staffStatus === 'student_returned' || r.status === 'responded');
     const siblings = school.filter(r => !requestIds.has(r.id));
     const hasWaiting = waiting || siblings.some(r => r.status === 'OPEN');

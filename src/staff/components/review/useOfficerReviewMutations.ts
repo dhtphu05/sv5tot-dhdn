@@ -14,7 +14,8 @@ import { isBackendMode } from '../../../shared/config/executionMode';
  * - Complete criterion & complete application
  */
 
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
+import { isReturnedSchoolSupplement } from '../../reviewSelectors';
 import { CriterionDefinition } from '../../../tokens';
 import { StaffApplicationRecord, StaffUser } from '../../types';
 import { ReviewStage } from '../../schoolReviewTypes';
@@ -48,6 +49,7 @@ import {
 export interface UseOfficerReviewMutationsProps {
   currentUser: StaffUser;
   applicationRecord: StaffApplicationRecord | null | undefined;
+  workspaceState: ApplicationReviewWorkspaceState;
   studentApp: StudentApplicationData;
   activeCriterionId: CriterionDefinition['id'];
   selectedScope: SelectedReviewScope;
@@ -69,6 +71,7 @@ export interface UseOfficerReviewMutationsProps {
 export function useOfficerReviewMutations({
   currentUser,
   applicationRecord,
+  workspaceState,
   studentApp,
   activeCriterionId,
   selectedScope,
@@ -96,63 +99,73 @@ export function useOfficerReviewMutations({
     );
   }, [currentUser, isSchoolStage, onMutateWorkspaceState, showToast]);
 
+  const latest = useRef({ workspaceState, effectiveCanMutate, onMutateWorkspaceState });
+  latest.current = { workspaceState, effectiveCanMutate, onMutateWorkspaceState };
   const handleUpdateScopeStatus = useCallback(
-    (scope: SelectedReviewScope, nextStatus: StaffItemReviewStatus) => {
+    async (scope: SelectedReviewScope, nextStatus: StaffItemReviewStatus) => {
       if (!effectiveCanMutate) return;
 
       const targetAppId = applicationRecord?.applicationId || studentApp.applicationId;
-
-      onMutateWorkspaceState((prevWs) => {
-        if (targetAppId && (nextStatus === 'suitable' || nextStatus === 'unsuitable')) {
-          const matchingSupRequests = (prevWs.supplementRequests || []).filter((r) => {
-            const isTarget =
-              isMatchingDeclarationId(r.declarationId, scope.declarationId) ||
-              (!scope.declarationId &&
-                (isMatchingRequirementId(r.requirementId, scope.requirementId) ||
-                  r.criterionId === scope.criterionId));
-            return (
-              isTarget &&
-              (r.status === 'active' ||
-                r.staffStatus === 'waiting_student' ||
-                r.staffStatus === 'student_returned' ||
-                (r.status as string) === 'responded')
-            );
-          });
-
-          for (const sup of matchingSupRequests) {
-            apiRequest(
-              `/api/v2/school-reviews/${encodeURIComponent(targetAppId)}/supplements/${encodeURIComponent(sup.id)}/resolve`,
-              {
-                method: 'PUT',
-                body: {
-                  status:
-                    nextStatus === 'suitable'
-                      ? 'RESOLVED_SATISFIED'
-                      : 'RESOLVED_UNSATISFIED',
-                  resolutionNote:
-                    nextStatus === 'suitable'
-                      ? 'Cán bộ đã thẩm định bổ sung đạt yêu cầu.'
-                      : 'Cán bộ thẩm định bổ sung chưa đạt.',
-                },
-              }
-            ).catch((err) => {
-              console.warn('Backend resolve supplement notice:', err);
-            });
+      if (isSchoolStage && isBackendMode() && (!targetAppId || targetAppId !== workspaceState.applicationId ||
+          (workspaceState.reviewStage && workspaceState.reviewStage !== 'SCHOOL'))) {
+        showToast('Hồ sơ đang mở đã thay đổi. Vui lòng tải lại hồ sơ.');
+        return;
+      }
+      if (targetAppId && (nextStatus === 'suitable' || nextStatus === 'unsuitable')) {
+        const matches = (workspaceState.supplementRequests || []).filter((r) => {
+          if (isSchoolStage) return isBackendMode() && isReturnedSchoolSupplement(workspaceState, r, scope);
+          const isTarget =
+            isMatchingDeclarationId(r.declarationId, scope.declarationId) ||
+            (!scope.declarationId &&
+              (isMatchingRequirementId(r.requirementId, scope.requirementId) ||
+                r.criterionId === scope.criterionId));
+          return (
+            isTarget &&
+            (r.status === 'active' ||
+              r.staffStatus === 'waiting_student' ||
+              r.staffStatus === 'student_returned' ||
+              (r.status as string) === 'responded')
+          );
+        });
+        const status = nextStatus === 'suitable' ? 'RESOLVED_SATISFIED' : 'RESOLVED_UNSATISFIED';
+        const resolutionNote = nextStatus === 'suitable'
+          ? 'Cán bộ đã thẩm định bổ sung đạt yêu cầu.'
+          : 'Cán bộ thẩm định bổ sung chưa đạt.';
+        for (const id of new Set(matches.map(r => r.id))) {
+          const pending = apiRequest<{ data: { supplement: { id: string; status: string } } }>(
+            `/api/v2/school-reviews/${encodeURIComponent(targetAppId)}/supplements/${encodeURIComponent(id)}/resolve`,
+            { method: 'PUT', body: { status, resolutionNote } }
+          );
+          if (!isSchoolStage) {
+            void pending.catch(err => console.warn('Backend resolve supplement notice:', err));
+            continue;
           }
+          try {
+            const saved = (await pending)?.data?.supplement;
+            // A verified legacy ID can resolve to the server's original request ID.
+            if (saved?.status !== status || !saved.id || (saved.id !== id && !/^sup-req-\d{13}$/.test(id))) {
+              throw new Error('Máy chủ chưa xác nhận kết quả xét bổ sung. Vui lòng tải lại hồ sơ.');
+            }
+          } catch (error) {
+            showToast(error instanceof Error ? error.message : 'Không thể lưu kết quả xét bổ sung.');
+            return;
+          }
+          if (!latest.current.effectiveCanMutate || latest.current.workspaceState.applicationId !== targetAppId) return;
         }
-
-        return buildUpdateScopeStatusMutation(
-          prevWs,
-          scope,
-          nextStatus,
-          currentUser,
-          applicationRecord?.workflowStatus
-        );
-      });
+      }
+      latest.current.onMutateWorkspaceState(
+        (prevWs) => buildUpdateScopeStatusMutation(
+          prevWs, scope, nextStatus, currentUser, applicationRecord?.workflowStatus
+        ),
+        (saved) => {
+          if (isSchoolStage && !saved) showToast('Máy chủ chưa lưu kết quả xét. Vui lòng tải lại hồ sơ.');
+        }
+      );
     },
     [
       effectiveCanMutate,
-      onMutateWorkspaceState,
+      workspaceState,
+      showToast,
       currentUser,
       applicationRecord,
       studentApp.applicationId,

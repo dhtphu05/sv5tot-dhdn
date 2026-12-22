@@ -1,8 +1,8 @@
 {
   "baselineName": "5TOT_DANANG_GOLDEN_FRONTEND_S487A_R3",
   "version": "2.0.0",
-  "createdAt": "2026-12-22T12:43:18.637Z",
-  "totalProtectedFiles": 556,
+  "createdAt": "2026-12-22T13:56:24.833Z",
+  "totalProtectedFiles": 557,
   "files": [
     {
       "path": "index.html",
@@ -1331,8 +1331,8 @@
     },
     {
       "path": "src/entities/review/officerReviewMutators.ts",
-      "sizeBytes": 32518,
-      "sha256": "832b3bc31d234c9c107267a0e3ba99b30b3af0c4964206d709249a12ff1f7fe0"
+      "sizeBytes": 33346,
+      "sha256": "40900f7f13f92c0171b61b55f66b8e5532f0d67a1c2ccd7932514ab7e0d9cda8"
     },
     {
       "path": "src/entities/review/ui/ReviewNotesCard.tsx",
@@ -2116,8 +2116,8 @@
     },
     {
       "path": "src/staff/components/review/OfficerReviewWorkspace.tsx",
-      "sizeBytes": 45750,
-      "sha256": "13cd85d0322d6ccb3977fa8425cc9ca53ef72c93a43bb7633a8f0683692fcc4b"
+      "sizeBytes": 45770,
+      "sha256": "b5ab2a1612bd37ced050d40338592e5c4dd9a23a4949eac5c4c288af433807b5"
     },
     {
       "path": "src/staff/components/review/ReviewApplicationHeader.tsx",
@@ -2201,8 +2201,8 @@
     },
     {
       "path": "src/staff/components/review/useOfficerReviewMutations.ts",
-      "sizeBytes": 18905,
-      "sha256": "98636c5c03ea0ae7a86d6db3e48106bb62b80a78a40737c02eb8f90a1666a7ec"
+      "sizeBytes": 20419,
+      "sha256": "3567cf8f34fc5f8b09b5243e201470412553d74d7923f8b1f2145bb28f67ecd9"
     },
     {
       "path": "src/staff/components/school/SchoolBackofficeViews.tsx",
@@ -2371,8 +2371,8 @@
     },
     {
       "path": "src/staff/reviewSelectors.ts",
-      "sizeBytes": 43751,
-      "sha256": "5e3523b5db5f4da0a65db1c383b95f0dd388101fb1b57784cab1e19f9e198d90"
+      "sizeBytes": 44880,
+      "sha256": "6565e955c46a12f0de52d755c0ac9d41bec34a2bd7a42aaf7417bbdc3386e87b"
     },
     {
       "path": "src/staff/reviewTokens.ts",
@@ -2526,8 +2526,13 @@
     },
     {
       "path": "src/test/schoolSupplementRecall.test.ts",
-      "sizeBytes": 8110,
-      "sha256": "3398e22191932f676fab713c5cebae48ba686b30607286234b6c8f3b59f4e0c8"
+      "sizeBytes": 8183,
+      "sha256": "dcb658e72650671091cf7b9a27ce9a06cbf4fe67489334d6034f2d4222c9ecdf"
+    },
+    {
+      "path": "src/test/schoolSupplementReview.test.ts",
+      "sizeBytes": 9527,
+      "sha256": "37796640420868a36978589edfa48e7d26c5b3fca678e3ce350f8040ca9dc4cb"
     },
     {
       "path": "src/test/schoolSupplementStatus.test.ts",

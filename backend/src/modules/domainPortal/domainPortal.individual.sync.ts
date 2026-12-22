@@ -16,8 +16,8 @@ import {
   isNonUdnInstitutionRecord,
   inferInstitutionIdFromName,
 } from './domainPortal.state';
-import { mergeSavedSchoolSupplementRequests } from './domainPortal.schoolSupplementSync';
-import { isWaiting, requestAliases } from './domainPortal.supplementTarget';
+import { hasSeenReturn, legacyRequestId, mergeSavedSchoolSupplementRequests } from './domainPortal.schoolSupplementSync';
+import { isWaiting, matchesSchoolAlias, requestAliases } from './domainPortal.supplementTarget';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function collectCriterionDeclarations(crit: Record<string, any> | undefined): Record<string, any>[] {
@@ -438,13 +438,15 @@ export function collectAddedEvidenceForScope(
   return { names, ids };
 }
 
-// Ephemeral proof from relational hydration. JSON clients cannot submit this key.
-const legacyRequestId = Symbol('legacyRequestId');
 type SupplementRow = Record<string, any> & { [legacyRequestId]?: string };
 
 export function schoolRequestsForDisplay<T extends SupplementRow>(rows: T[]): T[] {
   const aliases = new Set(rows.map(r => r[legacyRequestId]).filter(Boolean));
-  return rows.filter(r => !aliases.has(r.id) || !isWaiting(r));
+  return rows.filter(r => !aliases.has(r.id) || !(isWaiting(r) || r.staffStatus === 'student_returned'));
+}
+
+export function countWaitingSupplements(student: unknown, staff?: unknown): number {
+  return schoolRequestsForDisplay(mergeSavedSchoolSupplementRequests([], student, staff)).filter(isWaiting).length;
 }
 
 // Keep both IDs in server snapshots for older student forms and recall verification.
@@ -459,27 +461,32 @@ export function schoolRecordForDisplay(record: Record<string, any>) {
   };
 }
 
-// A staff workspace can intentionally omit returned requests or have newer review
-// notes. Refresh only the lifecycle of an existing waiting copy in a proven pair.
+// Only reconcile lifecycle fields on known copies. Keep the officer's notes.
 export function syncWaitingSchoolCopies(staff: SupplementRow[], hydrated: SupplementRow[], sources: SupplementRow[]) {
   const result = new Map(staff.map(r => [r.id, r]));
   if (result.size !== staff.length) return staff;
   const byId = new Map(hydrated.map(r => [r.id, r]));
+  const schoolIds = new Set(sources.filter(r => r.stage === 'SCHOOL').map(r => r.id));
   const copies = [...new Map([...hydrated, ...staff].map(r => [r.id, r])).values()];
-  for (const [legacyId, id] of requestAliases(copies, sources)) {
+  const pairs = requestAliases(copies, sources);
+  for (const [key, current] of result) {
+    if (!schoolIds.has(key) && !pairs.has(key)) continue;
+    const next = byId.get(key);
+    if (!next || next.status !== 'completed' || next.staffStatus === 'waiting_student' ||
+        current.resolutionStatus || current.originatingReviewStage === 'CITY') continue;
+    const unseen = next.staffStatus === 'student_returned' && next.responses?.length && !hasSeenReturn(next, current);
+    if (!['waiting_student', 'student_returned'].includes(current.staffStatus) &&
+        !(current.staffStatus === 'resumed_review' && unseen)) continue;
+    result.set(key, {
+      ...current, status: next.status, staffStatus: next.staffStatus,
+      ...(next.responses?.length && { responses: next.responses }),
+      ...(next[legacyRequestId] && { [legacyRequestId]: next[legacyRequestId] }),
+      ...(next.resolutionStatus && { resolutionStatus: next.resolutionStatus }),
+    });
+  }
+  for (const [legacyId, id] of pairs) {
     const canonical = byId.get(id);
     if (!canonical || !byId.has(legacyId)) continue;
-    for (const key of [legacyId, id]) {
-      const current = result.get(key);
-      const next = byId.get(key);
-      if (!current || !next || current.staffStatus !== 'waiting_student' || current.resolutionStatus) continue;
-      if (next.status === 'completed' && next.staffStatus !== 'waiting_student') {
-        result.set(key, {
-          ...current, status: next.status, staffStatus: next.staffStatus,
-          ...(next.resolutionStatus && { resolutionStatus: next.resolutionStatus }),
-        });
-      }
-    }
     if (canonical[legacyRequestId] === legacyId && result.get(legacyId)?.staffStatus === 'waiting_student') {
       const current = result.get(id);
       if (!current) result.set(id, canonical);
@@ -489,28 +496,62 @@ export function syncWaitingSchoolCopies(staff: SupplementRow[], hydrated: Supple
   return result.size !== staff.length || staff.some(r => result.get(r.id) !== r) ? [...result.values()] : staff;
 }
 
+export function reviewedSchoolCriteria(criteria: SupplementRow[], workspace: SupplementRow,
+  previous: SupplementRow[], next: SupplementRow[]) {
+  const resumed = new Set(next.filter(r => r.staffStatus === 'resumed_review' &&
+    previous.some(p => p.id === r.id && p.staffStatus === 'student_returned')).map(r => r.criterionId));
+  if (!resumed.size || !Array.isArray(criteria)) return criteria;
+  return criteria.map(c => c.status === 'supplement_returned' && resumed.has(c.criterionId) &&
+    workspace.criterionConclusions?.[c.criterionId]?.conclusion === 'pass' &&
+    !next.some(r => r.criterionId === c.criterionId && (isWaiting(r) || r.staffStatus === 'student_returned'))
+    ? { ...c, status: 'reviewed' } : c);
+}
+
 export function syncWaitingSchoolSummary(summary: SupplementRow, previous: SupplementRow[], next: SupplementRow[]) {
   if (!summary || previous === next) return summary;
   const visible = schoolRequestsForDisplay(next);
   const counted = visible.length < next.length ? { ...summary, requestCount: visible.length } : summary;
   const id = summary.latestRequest?.id;
-  const wasWaiting = previous.some(r => r.id === id && r.staffStatus === 'waiting_student');
-  if (summary.activeStatus !== 'waiting_student' || !wasWaiting ||
-      visible.some(r => r.id === id && r.staffStatus === 'waiting_student')) return counted;
+  if (!['waiting_student', 'student_returned'].includes(summary.activeStatus) ||
+      !previous.some(r => r.id === id && r.staffStatus === summary.activeStatus) ||
+      visible.some(r => r.id === id && r.staffStatus === summary.activeStatus)) return counted;
   const latest = visible.find(r => r.staffStatus === 'waiting_student' || isWaiting(r))
     || visible.find(r => r.staffStatus === 'student_returned');
   return { ...counted, activeStatus: latest ? latest.staffStatus || 'waiting_student' : null, latestRequest: latest };
+}
+
+// A legacy "resumed" flag may predate the student's response. Require the actual
+// school completion event after the last reply, not just a cached 5/5 counter.
+export function confirmedAfterReturn(workspace: SupplementRow | undefined, source: SupplementRow): boolean {
+  if (workspace?.reviewStage !== 'SCHOOL' || !workspace.completedAt || !source.responses?.length) return false;
+  if (!Array.isArray(workspace.historyEvents)) return false;
+  const event = workspace.historyEvents.find((e: SupplementRow) => /^hist-(complete|reopen)-\d{13}$/.test(e.id));
+  if (!event?.id.startsWith('hist-complete-') || event.timestamp !== workspace.completedAt) return false;
+  const completedAt = Number(event.id.slice('hist-complete-'.length));
+  return source.responses.every((r: SupplementRow) => new Date(r.respondedAt).getTime() < completedAt) &&
+    ['ethics', 'academic', 'physical', 'volunteer', 'integration'].every(key =>
+      workspace.criterionCompletedMap?.[key] === true && workspace.criterionConclusions?.[key]?.stage === 'SCHOOL' &&
+      workspace.criterionConclusions[key].conclusion === 'pass');
 }
 
 export function mergePortalSupplementRequests(
   portal: Record<string, any>[] = [],
   relational: Record<string, any>[],
   sources: Record<string, any>[] = [],
-  staff: SupplementRow[] = []
+  staff: SupplementRow[] = [],
+  workspace?: SupplementRow
 ): Record<string, any>[] {
   // A pre-migration staff decision may exist only under the local ID in the workspace.
   const candidates = [...new Map([...portal, ...staff].map(row => [row.id, row])).values()];
   const pairs = requestAliases(candidates, sources);
+  for (const [legacyId, id] of pairs) {
+    const source = sources.find(r => r.id === id);
+    if (!source || [...portal, ...staff].some(r => r.id === legacyId && (
+      !matchesSchoolAlias(r, source) ||
+      (r.requestingOfficerId && source.requestedByUserId && r.requestingOfficerId !== source.requestedByUserId) ||
+      (r.requestingReviewUnitId && workspace?.reviewUnitId && r.requestingReviewUnitId !== workspace.reviewUnitId)
+    ))) pairs.delete(legacyId);
+  }
   const decisions = staff.filter(row => pairs.has(row.id) && row.status === 'completed' &&
     ['closed', 'student_returned', 'resumed_review'].includes(row.staffStatus));
   const savedRows = decisions.length ? mergeSavedSchoolSupplementRequests([], portal, decisions) : portal;
@@ -519,7 +560,9 @@ export function mergePortalSupplementRequests(
     const { [legacyRequestId]: _previousAlias, ...saved } = requests.get(request.id) || {};
     const confirmedReturn = saved.staffStatus === 'student_returned' ||
       (saved.status === 'completed' && saved.staffStatus !== 'waiting_student');
-    const alreadyReviewed = saved?.staffStatus === 'resumed_review' && request.staffStatus === 'student_returned';
+    const alreadyReviewed = saved.staffStatus === 'resumed_review' && request.staffStatus === 'student_returned' &&
+      (!request.responses?.length || hasSeenReturn(request, saved) || (!saved.responses?.length &&
+        request.responses.every((reply: SupplementRow) => Date.parse(reply.respondedAt) <= Date.parse(saved.reviewedReturnAt))));
     const keepLifecycle = (confirmedReturn && request.status === 'active') || alreadyReviewed;
     const merged = keepLifecycle ? { ...request, ...saved } : { ...saved, ...request };
     const responses = request.responses?.length ? request.responses : saved.responses;
@@ -534,7 +577,14 @@ export function mergePortalSupplementRequests(
     const legacy = requests.get(legacyId);
     const canonical = requests.get(id);
     if (!source || !legacy || !canonical || byId.has(legacyId)) continue;
-    if (source.status === 'OPEN' && source.responses?.length === 0 && isWaiting(canonical)) {
+    if (source.status === 'RESUBMITTED' && canonical.staffStatus === 'student_returned' &&
+        legacy.status === 'completed' && legacy.staffStatus === 'resumed_review' &&
+        hasSeenReturn(source, staff.find(r => r.id === id)) && confirmedAfterReturn(workspace, source)) {
+      requests.set(id, { ...canonical, status: 'completed', staffStatus: 'resumed_review', completedAt: workspace?.completedAt });
+    } else if (source.status === 'RESUBMITTED' && canonical.staffStatus === 'student_returned' &&
+        legacy.staffStatus === 'student_returned') {
+      requests.set(id, { ...canonical, [legacyRequestId]: legacyId });
+    } else if (source.status === 'OPEN' && source.responses?.length === 0 && isWaiting(canonical)) {
       if (legacy.status === 'completed' && ['closed', 'resumed_review', 'student_returned'].includes(legacy.staffStatus)) {
         const staffStatus = canonical.responses?.length ? 'student_returned' : 'closed';
         requests.set(id, { ...canonical, status: 'completed', staffStatus });

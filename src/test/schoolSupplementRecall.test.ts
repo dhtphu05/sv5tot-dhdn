@@ -67,6 +67,7 @@ function renderRecall() {
   function TestOfficer() {
     recall = useOfficerReviewMutations({
       applicationRecord: { ...INITIAL_STAFF_APPLICATIONS[0], applicationId },
+      workspaceState: workspaceState as ApplicationReviewWorkspaceState,
       studentApp: { ...INITIAL_STUDENT_APPLICATION, applicationId },
       currentUser: STAFF_DEMO_USERS.SCHOOL_OFFICER,
       activeCriterionId: scope.criterionId,

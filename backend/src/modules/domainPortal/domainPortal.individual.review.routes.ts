@@ -28,6 +28,7 @@ import {
 import { assertNoPortalSubmission } from './domainPortal.submission';
 import {
   submittedApplication,
+  acknowledgeSchoolReturns,
   mergeSavedSchoolSupplementRequests,
   mergeSchoolReviewStudentApplication,
 } from './domainPortal.schoolSupplementSync';
@@ -325,14 +326,31 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
         return;
       }
 
+      if (isSchoolReview && actor.role === 'SCHOOL_OFFICER' &&
+          (!actor.unitId || actor.unitId !== current.schoolReviewUnitId)) {
+        res.status(403).json({ success: false, error: 'Hồ sơ không thuộc đơn vị xét sơ tuyển của bạn.' });
+        return;
+      }
       const savedStudentApplication = portalState.studentApplications[id];
       const schoolRequests = isSchoolReview
-        ? mergeSavedSchoolSupplementRequests(
+        ? acknowledgeSchoolReturns(mergeSavedSchoolSupplementRequests(
             incomingWorkspace?.supplementRequests,
             savedStudentApplication?.supplementRequests,
             current.workspaceState?.supplementRequests
-          )
+          ), incomingWorkspace)
         : undefined;
+      // Do not let a stale tab create a new completion event for a return it never saw.
+      if (schoolRequests && incomingWorkspace?.completedAt && workflowStatus === 'review_completed' &&
+          schoolRequestsForDisplay(schoolRequests).some(r =>
+            r.staffStatus === 'student_returned' && r.originatingReviewStage !== 'CITY' &&
+            (r.respondedAt || (Array.isArray(r.responses) && r.responses.length)) &&
+            current.workspaceState?.supplementRequests?.some((copy: { id: string }) => copy.id === r.id))) {
+        res.status(409).json({
+          success: false, errorCode: 'SCHOOL_SUPPLEMENT_REVIEW_REQUIRED',
+          error: 'Có phản hồi bổ sung chưa được xét. Vui lòng tải lại hồ sơ và xem phản hồi trước khi chốt.',
+        });
+        return;
+      }
       if (isSchoolReview && studentSupplementCreated &&
           !schoolRequests?.some((request) => request.id === studentSupplementCreated.id)) {
         res.status(409).json({
@@ -607,6 +625,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
             }
           : {
               ...(current.supplementSummary || { requestCount: 0 }),
+              ...(isSchoolReview && { latestRequest: undefined, returnedDaysAgo: undefined, requestCount: requests.length }),
               activeStatus: null,
             },
         updatedAt: 'Vừa cập nhật',

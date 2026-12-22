@@ -12,7 +12,7 @@ import { ApiError } from '../../shared/errors/apiError';
 import { logger } from '../../shared/logging/logger';
 import { deadlineFields, recordSupplement, type SupplementReturn } from './domainPortal.supplementTarget';
 import {
-  mergePortalSupplementRequests, schoolRequestsForDisplay, syncWaitingSchoolCopies, syncWaitingSchoolSummary,
+  mergePortalSupplementRequests, countWaitingSupplements, reviewedSchoolCriteria, syncWaitingSchoolCopies, syncWaitingSchoolSummary,
 } from './domainPortal.individual.sync';
 import type { PrismaTransactionScope } from '@prisma/client';
 import {
@@ -526,16 +526,9 @@ async function syncStudentApplicationToRelationalTables(prisma: any, app: Record
     },
   });
 
-  const activeOpenSuppsCount = Array.isArray(app.supplementRequests)
-    ? schoolRequestsForDisplay(app.supplementRequests).filter(
-        (s: Record<string, any>) => s.status === 'active' || s.status === 'open'
-      ).length
-    : Array.isArray(staffRec?.workspaceState?.supplementRequests)
-    ? schoolRequestsForDisplay(staffRec.workspaceState.supplementRequests).filter(
-        (s: Record<string, any>) =>
-          s.status === 'active' && s.staffStatus === 'waiting_student'
-      ).length
-    : 0;
+  const activeOpenSuppsCount = countWaitingSupplements(
+    app.supplementRequests, staffRec?.workspaceState?.supplementRequests
+  );
 
   const targetDbAppId = existingByUserSeason?.id || appId;
   const recordedAt = app.submissionRecordedAt || staffRec?.submittedDateSortKey;
@@ -1377,7 +1370,7 @@ export async function ensurePortalStateHydratedFromNeonDb(forceRefresh = false):
               const workspace = staff?.currentReviewStage === 'SCHOOL' ? staff.workspaceState : undefined;
               existingApp.supplementRequests = mergePortalSupplementRequests(
                 existingApp.supplementRequests, mappedSupplementRequests, relApp.supplementRequests,
-                Array.isArray(workspace?.supplementRequests) ? workspace.supplementRequests : []
+                Array.isArray(workspace?.supplementRequests) ? workspace.supplementRequests : [], workspace
               );
               if (staff && Array.isArray(workspace?.supplementRequests) && workspace.supplementRequests.length) {
                 const supplementRequests = syncWaitingSchoolCopies(
@@ -1387,10 +1380,13 @@ export async function ensurePortalStateHydratedFromNeonDb(forceRefresh = false):
                   staff.supplementSummary = syncWaitingSchoolSummary(
                     staff.supplementSummary, workspace.supplementRequests, supplementRequests
                   );
+                  staff.criteriaReview = reviewedSchoolCriteria(
+                    staff.criteriaReview, workspace, workspace.supplementRequests, supplementRequests
+                  );
                   staff.workspaceState = { ...workspace, supplementRequests };
                 }
               }
-              const hasActive = existingApp.supplementRequests.some((request: any) => request.status === 'active');
+              const hasActive = countWaitingSupplements(existingApp.supplementRequests) > 0;
               if (hasActive) {
                 existingApp.status = 'supplement_required';
                 existingApp.schoolPreliminaryStatus = 'SCHOOL_SUPPLEMENT_REQUESTED';
