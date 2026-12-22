@@ -25,6 +25,39 @@ import {
   EligibilityState,
 } from '../submission/submissionTypes';
 
+export function publishedResultNotification(
+  app: Pick<StudentApplicationData, 'applicationId' | 'status' | 'decisionCode' | 'councilFeedback' | 'awardedAt'>
+): StudentNotificationItem | null {
+  const st = app.status?.trim();
+  if (st !== 'recognized' && st !== 'not_recognized') return null;
+  return {
+    id: `notif-res-${app.applicationId}`,
+    type: 'result_published',
+    isActionable: false,
+    isActionResolved: true,
+    isRead: false,
+    priority: 4,
+    timeGroup: 'today',
+    title:
+      st === 'recognized'
+        ? 'Chúc mừng! Kết quả xét chọn Sinh viên 5 tốt đã được công bố'
+        : 'Thông báo kết quả xét chọn Sinh viên 5 tốt cấp Đại học Đà Nẵng',
+    message:
+      st === 'recognized'
+        ? `Hồ sơ ${app.applicationId} đã được công nhận danh hiệu Sinh viên 5 tốt cấp Đại học Đà Nẵng${
+            app.decisionCode ? ` (Quyết định ${app.decisionCode})` : ''
+          }.`
+        : app.councilFeedback ||
+          `Hội đồng xét chọn đã hoàn tất đợt xét duyệt đối với hồ sơ ${app.applicationId}.`,
+    timestamp: app.awardedAt || 'Vừa cập nhật',
+    actionLabel: 'Xem kết quả',
+    target: {
+      targetType: 'RESULT',
+      applicationId: app.applicationId,
+    },
+  };
+}
+
 const FALLBACK_MESSAGE = 'Nội dung được liên kết hiện không còn khả dụng.';
 
 /**

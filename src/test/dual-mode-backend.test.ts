@@ -113,6 +113,7 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
       async () => {
         await services.committeeDecision.publishIndividualResults({
           decisionNumber: '99/QĐ-HSV-TP',
+          decisions: [],
           actor: {
             id: studentSession.user.id,
             name: studentSession.user.fullName,
@@ -239,11 +240,20 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
     });
     assert.equal(decided.finalResultSummary?.outcome, 'recognized');
 
+    const pending = await services.individual.getStudentApplication(created.applicationId);
+    assert.equal(pending?.status, 'all_reviewed');
+    assert.ok(!pending?.councilFeedback);
+    assert.ok(!pending?.decisionCode);
     const published = await services.committeeDecision.publishIndividualResults({
+      decisions: [{ applicationId: created.applicationId, outcome: 'recognized' }],
       decisionNumber: '108/QĐ-HSV-TP',
       actor: committeeActor,
     });
-    assert.ok(published.publishedCount >= 1);
+    assert.equal(published.publishedCount, 1);
+    const visible = await services.individual.getStudentApplication(created.applicationId);
+    assert.equal(visible?.status, 'recognized');
+    assert.equal(visible?.decisionCode, '108/QĐ-HSV-TP');
+    assert.ok(!visible?.councilFeedback);
     assert.equal(published.decisionNumber, '108/QĐ-HSV-TP');
   });
 

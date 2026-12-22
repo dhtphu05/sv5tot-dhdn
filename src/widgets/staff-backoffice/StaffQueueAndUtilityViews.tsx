@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Building2,
   Download,
+  ListChecks,
   Filter,
 } from 'lucide-react';
 import {
@@ -218,7 +219,10 @@ function renderOfficialForwarding(app: StaffApplicationRecord) {
   );
 }
 
+const CityRecognitionDialog = React.lazy(() => import('../../staff/CityRecognitionDialog'));
+
 export interface StaffApplicationQueueRouteViewProps {
+  onRefreshQueue?: () => void;
   currentUser: StaffUser;
   activeRouteId: StaffRouteId;
   isOfficer: boolean;
@@ -258,6 +262,7 @@ export const StaffApplicationQueueRouteView: React.FC<
   onSetStatusFilter,
   institutionFilter,
   onSetInstitutionFilter,
+  onRefreshQueue,
   applicationTypeFilter: selectedType,
   onSetApplicationTypeFilter,
   selectedRowKey,
@@ -274,6 +279,7 @@ export const StaffApplicationQueueRouteView: React.FC<
   const [criteriaMetFilter, setCriteriaMetFilter] =
     useState<CriteriaMetFilterKey>('all');
   const [isExporting, setIsExporting] = useState(false);
+  const [showRecognition, setShowRecognition] = useState(false);
 
   const isAttention = activeRouteId === 'attention';
   const applicationTypeFilter = isAttention ? 'individual' : selectedType;
@@ -307,8 +313,11 @@ export const StaffApplicationQueueRouteView: React.FC<
 
   const filteredApplications = baseRouteApplications.filter((app) => {
     if (statusFilter !== 'all') {
+      const reviewed = app.workflowStatus === 'review_completed' || !!app.finalResultSummary?.outcome;
       if (statusFilter === 'active_queue') {
-        if (app.workflowStatus === 'review_completed') return false;
+        if (reviewed) return false;
+      } else if (statusFilter === 'review_completed') {
+        if (!reviewed) return false;
       } else if (
         statusFilter === 'assigned_not_started' ||
         statusFilter === 'unassigned'
@@ -658,6 +667,23 @@ export const StaffApplicationQueueRouteView: React.FC<
             </select>
           )}
 
+          {isBackendMode() && currentUser.primaryRole === 'CITY_OFFICER' &&
+            activeRouteId === 'applications' && applicationTypeFilter !== 'collective' && (
+              <>
+                <Button size="sm" className="h-[36px] text-[#0D78AE]" iconLeading={<ListChecks size={15} />}
+                  onClick={() => setShowRecognition(true)}>
+                  Đối chiếu danh sách
+                </Button>
+                {showRecognition && (
+                  <React.Suspense fallback={<span role="status">Đang mở…</span>}>
+                    <CityRecognitionDialog key={currentUser.id} onClose={(refresh) => {
+                      setShowRecognition(false);
+                      if (refresh) onRefreshQueue?.();
+                    }} />
+                  </React.Suspense>
+                )}
+              </>
+            )}
           <Button
             variant="secondary"
             size="sm"

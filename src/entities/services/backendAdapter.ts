@@ -644,7 +644,7 @@ export const backendServicesAdapter: DomainServicesBundle = {
       return res.data;
     },
 
-    async publishIndividualResults({ decisionNumber, actor }) {
+    async publishIndividualResults({ decisionNumber, decisions, actor }) {
       const res = await apiRequest<{
         success: boolean;
         publishedCount: number;
@@ -652,7 +652,7 @@ export const backendServicesAdapter: DomainServicesBundle = {
       }>('/api/v2/portal/individual/results/publish', {
         method: 'POST',
         actor: toActorHeader(actor),
-        body: { decisionNumber, actor },
+        body: { decisionNumber, decisions, actor },
       });
       return {
         publishedCount: res.publishedCount,

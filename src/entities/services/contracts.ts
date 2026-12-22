@@ -45,7 +45,7 @@ import type {
   UpdateStudentProfileInput,
   ProfileCompletenessResult,
 } from '../application/studentApplicationTypes';
-import type { CommitteeDecisionOutcome } from '../../staff/committeeTypes';
+import type { CommitteeDecisionOutcome, PublicationBatch } from '../../staff/committeeTypes';
 
 export interface ServiceActor {
   id: string;
@@ -357,8 +357,7 @@ export interface CommitteeDecisionServiceContract {
     internalNote?: string;
     actor: ServiceActor;
   }): Promise<StaffApplicationRecord>;
-  publishIndividualResults(params: {
-    decisionNumber: string;
+  publishIndividualResults(params: PublicationBatch & {
     actor: ServiceActor;
   }): Promise<{ publishedCount: number; decisionNumber: string }>;
   recordCollectiveDecision(params: {

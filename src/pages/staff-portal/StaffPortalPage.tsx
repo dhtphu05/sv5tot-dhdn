@@ -22,6 +22,7 @@ import { SchoolDemoScenarioId } from '../../staff/fixtures/schoolReviewFixtures'
 import {
   CommitteeCaseDetail,
   CommitteeDecisionOutcome,
+  PublicationBatch,
   CommitteeDemoScenarioId,
 } from '../../staff/committeeTypes';
 import {
@@ -140,7 +141,7 @@ export interface StaffPortalPageProps {
     internalNote: string
   ) => void;
   handleFinalizeResultSet: () => void;
-  handlePublishResults: () => void;
+  handlePublishResults: (batch: PublicationBatch) => void | Promise<void>;
   handleRecordRecommendation: (
     applicationId: string,
     recommendation: SchoolForwardingRecommendation,
@@ -623,6 +624,7 @@ export const StaffPortalPage: React.FC<StaffPortalPageProps> = ({
           />
         ) : (
           <StaffBackofficeViews
+            onRefreshQueue={retryCityReview}
             key={staffRouteId === 'attention' ? 'attention' : 'backoffice'}
             currentUser={staffUser}
             activeRouteId={staffRouteId}

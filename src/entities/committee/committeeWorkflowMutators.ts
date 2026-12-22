@@ -12,6 +12,7 @@ import {
 import {
   CommitteeCaseDetail,
   CommitteeDecisionOutcome,
+  PublicationBatch,
 } from '../../staff/committeeTypes';
 import {
   SchoolForwardingRecommendation,
@@ -241,14 +242,17 @@ export function applyFinalizeCommitteeResultSet(
 export function applyPublishCommitteeResults(
   prevCases: Record<string, CommitteeCaseDetail>,
   prevApps: StaffApplicationRecord[],
-  staffUser: StaffUser
+  staffUser: StaffUser,
+  batch: PublicationBatch
 ): {
   nextCases: Record<string, CommitteeCaseDetail>;
   nextApps: StaffApplicationRecord[];
 } {
-  const nowLabel = 'Vừa xong · 20/10/2026';
-  const nextCases: Record<string, CommitteeCaseDetail> = {};
+  const nowLabel = new Date().toISOString();
+  const selected = new Set(batch.decisions.map(d => d.applicationId));
+  const nextCases = { ...prevCases };
   for (const [id, c] of Object.entries(prevCases)) {
+    if (!selected.has(id)) continue;
     nextCases[id] = {
       ...c,
       isFinalizedForPublication: true,
@@ -272,7 +276,7 @@ export function applyPublishCommitteeResults(
 
   const nextApps = prevApps.map((app) => {
     const c = prevCases[app.applicationId];
-    if (!c || !c.decision) return app;
+    if (!selected.has(app.applicationId) || !c?.decision) return app;
     return {
       ...app,
       workflowStatus:
@@ -283,6 +287,7 @@ export function applyPublishCommitteeResults(
       finalResultSummary: {
         isPublished: true,
         outcome: c.decision.outcome,
+        decisionNumber: batch.decisionNumber,
         publishedAt: nowLabel,
       },
     };

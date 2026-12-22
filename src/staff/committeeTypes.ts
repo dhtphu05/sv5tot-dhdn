@@ -62,6 +62,11 @@ export interface CommitteeNoteEntry {
  */
 export type CommitteeDecisionOutcome = 'recognized' | 'not_recognized';
 
+export interface PublicationBatch {
+  decisionNumber: string;
+  decisions: Array<{ applicationId: string; outcome: CommitteeDecisionOutcome }>;
+}
+
 export interface CommitteeAuthoritativeDecision {
   outcome: CommitteeDecisionOutcome;
   outcomeLabel:

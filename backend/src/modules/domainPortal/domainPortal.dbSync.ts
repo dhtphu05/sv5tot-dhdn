@@ -113,7 +113,7 @@ async function upsertPersistentRecord(
   return true;
 }
 
-async function writePersistentRecord(
+export async function writePersistentRecord(
   prisma: PrismaTransactionScope,
   collection: string,
   recordKey: string,
@@ -125,6 +125,16 @@ async function writePersistentRecord(
       ON CONFLICT ("collection", "record_key")
       DO UPDATE SET "payload" = EXCLUDED."payload", "updated_at" = NOW()
     `;
+}
+
+// Both JSON records and all changed relational review fields have committed together.
+// Do not replay the applicant's declarations and evidence through the background writer.
+export function cacheCommittedReview(id: string, record: object, student: object) {
+  const staff = JSON.stringify(record);
+  const app = JSON.stringify(student);
+  lastSyncedPayloadHash.set('staff_record:' + id, staff);
+  lastSyncedPayloadHash.set('student_application:' + id, app);
+  lastSyncedPayloadHash.set('rel_sync:' + id, app + '::' + staff);
 }
 
 type SubmissionRecord = {
@@ -168,9 +178,13 @@ export async function persistPortalSubmission(
     }
     publish();
   };
+  await serializePortalWrite(persist);
+}
+
+export function serializePortalWrite<T>(persist: () => Promise<T>): Promise<T> {
   const writing = (activeSyncPromise || Promise.resolve()).then(persist, persist);
-  activeSyncPromise = writing.catch(() => {});
-  await writing;
+  activeSyncPromise = writing.then(() => undefined, () => undefined);
+  return writing;
 }
 
 function isDraftAppStatus(status?: string | null, schoolPreliminaryStatus?: string | null): boolean {
@@ -525,6 +539,10 @@ async function syncStudentApplicationToRelationalTables(prisma: any, app: Record
       },
     },
   });
+
+  // Legacy accounts can own two separately submitted portal codes in a season.
+  if (existingByUserSeason && existingByUserSeason.applicationCode !== appId &&
+    portalState.studentApplications[existingByUserSeason.applicationCode]) return;
 
   const activeOpenSuppsCount = countWaitingSupplements(
     app.supplementRequests, staffRec?.workspaceState?.supplementRequests
@@ -1387,7 +1405,7 @@ export async function ensurePortalStateHydratedFromNeonDb(forceRefresh = false):
                 }
               }
               const hasActive = countWaitingSupplements(existingApp.supplementRequests) > 0;
-              if (hasActive) {
+              if (hasActive && !staff?.finalResultSummary?.outcome) {
                 existingApp.status = 'supplement_required';
                 existingApp.schoolPreliminaryStatus = 'SCHOOL_SUPPLEMENT_REQUESTED';
               }

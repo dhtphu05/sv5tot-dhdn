@@ -6,6 +6,7 @@ import 'dotenv/config';
 import { createApp } from './createApp';
 import { getEnvironment } from '../config/environment';
 import { registerGracefulShutdown } from './lifecycle';
+import { resumeCityRecognitions } from '../modules/domainPortal/cityRecognition.service';
 import { logger } from '../shared/logging/logger';
 
 const env = getEnvironment();
@@ -19,4 +20,6 @@ const server = app.listen(env.PORT, '0.0.0.0', () => {
   });
 });
 
+// Resume confirmed applications after a restart between forwarding and recognition.
+void resumeCityRecognitions();
 registerGracefulShutdown(server);

@@ -6,7 +6,9 @@
  * committee decision, and result publication.
  */
 
-import { type Router, type Request, type Response } from 'express';
+import { type Router, type Request, type RequestHandler, type Response } from 'express';
+import { z } from 'zod';
+import { requireRole } from '../../shared/middleware/requireRole';
 import {
   STAFF_SEED_ACCOUNTS,
   createDefaultCriteriaReviewList,
@@ -25,6 +27,7 @@ import {
   schoolRecordForDisplay,
   schoolRequestsForDisplay,
 } from './domainPortal.individual.sync';
+import { ApiError } from '../../shared/errors/apiError';
 import { assertNoPortalSubmission } from './domainPortal.submission';
 import {
   submittedApplication,
@@ -37,11 +40,34 @@ import { dbManager } from '../../shared/database/prismaClient';
 import { logger } from '../../shared/logging/logger';
 import { readOfficialForwardings } from './domainPortal.officialForwarding';
 
+function assertEditableReview(id: string, school: boolean) {
+  assertNoPortalSubmission('INDIVIDUAL', id);
+  const record = portalState.individualStaffRecords.find(r => r.applicationId === id);
+  if (record?.finalResultSummary?.outcome || (school && record?.schoolReviewSummary?.isForwardedToCity)) {
+    throw ApiError.conflict('Hồ sơ đã có kết luận hoặc đã chuyển cấp. Vui lòng tải lại hồ sơ.');
+  }
+}
+
 function staffSession(req: Request) {
   const header = req.headers.authorization;
   const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : undefined;
   return token ? portalState.sessions.get(token) : undefined;
 }
+
+function canReadStaffResult(req: Request, record: (typeof portalState.individualStaffRecords)[number]) {
+  if (!record.finalResultSummary?.outcome || record.finalResultSummary.isPublished) return true;
+  const session = staffSession(req);
+  return session?.authenticated && ['CITY_COMMITTEE', 'CITY_MANAGER', 'CITY_OFFICER', 'ADMIN', 'SCHOOL_OFFICER'].includes(session.user.role);
+}
+
+const outcomeSchema = z.enum(['recognized', 'not_recognized']);
+const publicationSchema = z.object({
+  decisionNumber: z.string().trim().max(250),
+  decisions: z.array(z.object({
+    applicationId: z.string().min(1).max(150),
+    outcome: outcomeSchema,
+  })).nonempty(),
+});
 
 function authorizeCityQueueRequest(req: Request, res: Response): boolean {
   const session = staffSession(req);
@@ -79,7 +105,8 @@ function projectCityQueueRow(row: (typeof portalState.individualStaffRecords)[nu
   };
 }
 
-export function registerIndividualReviewPortalRoutes(router: Router): void {
+export function registerIndividualReviewPortalRoutes(router: Router, authenticate?: RequestHandler): void {
+  const committeeOnly = [...(authenticate ? [authenticate] : []), requireRole('CITY_COMMITTEE')];
   router.get('/individual/applications', asyncHandler(async (req: Request, res: Response) => {
     const cityQueue = req.query.view === 'city-queue';
     if (cityQueue && !authorizeCityQueueRequest(req, res)) return;
@@ -98,6 +125,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
 
     ensureAllSubmittedApplicationsHaveStaffRecords();
     const enriched = portalState.individualStaffRecords
+      .filter(r => canReadStaffResult(req, r))
       .filter(
         (r) =>
           isTestRuntime() ||
@@ -134,6 +162,10 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
         errorCode: 'APPLICATION_NOT_FOUND',
         error: `Không tìm thấy hồ sơ cá nhân ${req.params.id}`,
       });
+      return;
+    }
+    if (record && !canReadStaffResult(req, record)) {
+      res.status(403).json({ success: false, error: 'Kết quả chưa công bố.' });
       return;
     }
     res.status(200).json({
@@ -185,6 +217,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
           isTestRuntime() ||
           (!isLegacyMockOrTestAppId(r?.applicationId) && !isNonUdnInstitutionRecord(r))
       )
+      .filter(r => canReadStaffResult(req, r))
       .map((r) => {
         const schoolPreliminaryStatus =
           r.schoolPreliminaryStatus === 'school_not_submitted'
@@ -214,6 +247,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
     requireAllowedRoles('SCHOOL_OFFICER', 'ADMIN'),
     (req: Request, res: Response): void => {
       const { id } = req.params;
+      assertEditableReview(id, true);
       const { criterionId, status, note } = (req.body || {}) as {
         criterionId?: string;
         status?: string;
@@ -267,6 +301,10 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
       res.status(404).json({ success: false, error: `Không tìm thấy hồ sơ ${id}` });
       return;
     }
+    if (record && !canReadStaffResult(req, record)) {
+      res.status(403).json({ success: false, error: 'Kết quả chưa công bố.' });
+      return;
+    }
     const view = record && schoolRecordForDisplay({ ...record, studentApplication });
     res.status(200).json({
       success: true,
@@ -317,7 +355,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
         ? actor.role === 'SCHOOL_OFFICER' || actor.role === 'ADMIN'
         : isCityReview && ['CITY_OFFICER', 'CITY_MANAGER', 'ADMIN'].includes(actor.role);
 
-      if (!canSync || (incomingWorkspace?.reviewStage && incomingWorkspace.reviewStage !== expectedStage)) {
+      if (current.finalResultSummary?.outcome || !canSync || (incomingWorkspace?.reviewStage && incomingWorkspace.reviewStage !== expectedStage)) {
         res.status(409).json({
           success: false,
           errorCode: 'REVIEW_STAGE_MISMATCH',
@@ -712,6 +750,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
     requireAllowedRoles('SCHOOL_OFFICER', 'ADMIN'),
     (req: Request, res: Response): void => {
       const { id } = req.params;
+      assertEditableReview(id, true);
       const { recommendation, summaryNote } = (req.body || {}) as {
         recommendation?: string;
         summaryNote?: string;
@@ -818,6 +857,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
     requireAllowedRoles('SCHOOL_OFFICER', 'ADMIN'),
     (req: Request, res: Response): void => {
       const { id } = req.params;
+      assertEditableReview(id, true);
       const idx = portalState.individualStaffRecords.findIndex((r) => r.applicationId === id);
       if (idx === -1) {
         res.status(404).json({ success: false, error: `Không tìm thấy hồ sơ ${id}` });
@@ -900,6 +940,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
     requireAllowedRoles('CITY_MANAGER', 'ADMIN'),
     (req: Request, res: Response): void => {
       const { id } = req.params;
+      assertEditableReview(id, false);
       const { officerId, reason } = (req.body || {}) as {
         officerId?: string;
         reason?: string;
@@ -946,28 +987,36 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
 
   router.post(
     '/individual/applications/:id/committee-decision',
-    requireAllowedRoles('CITY_COMMITTEE'),
+    ...committeeOnly,
     (req: Request, res: Response): void => {
       const { id } = req.params;
-      const { outcome, internalNote } = (req.body || {}) as {
-        outcome?: string;
-        internalNote?: string;
-      };
+      assertNoPortalSubmission('INDIVIDUAL', id);
+      const parsed = z.object({ outcome: outcomeSchema, internalNote: z.string().optional() }).safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ success: false, error: 'Kết luận không hợp lệ.' });
+        return;
+      }
+      const { outcome, internalNote } = parsed.data;
       const idx = portalState.individualStaffRecords.findIndex((r) => r.applicationId === id);
       if (idx === -1) {
         res.status(404).json({ success: false, error: `Không tìm thấy hồ sơ ${id}` });
         return;
       }
 
-      const actor = resolveSessionActor(req);
+      const actor = req.actor!;
       const current = portalState.individualStaffRecords[idx];
-      const resolvedOutcome = outcome || 'recognized';
-
-      if (portalState.studentApplications[id]) {
-        portalState.studentApplications[id].status =
-          resolvedOutcome === 'not_recognized' ? 'not_recognized' : 'recognized';
-        portalState.studentApplications[id].reviewStage = 'COMPLETED';
-        portalState.studentApplications[id].councilFeedback = internalNote || '';
+      if (current.finalResultSummary?.isPublished) {
+        res.status(409).json({ success: false, error: 'Kết quả đã công bố.' });
+        return;
+      }
+      const student = portalState.studentApplications[id];
+      if (student) {
+        portalState.studentApplications[id] = {
+          ...student,
+          status: 'all_reviewed',
+          reviewStage: 'COMMITTEE',
+          councilFeedback: undefined,
+        };
       }
 
       const updated = {
@@ -985,10 +1034,10 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
             },
         finalResultSummary: {
           isPublished: false,
-          outcome: resolvedOutcome,
+          outcome,
           internalNote: internalNote || '',
           decidedAt: new Date().toISOString(),
-          decidedBy: actor.name,
+          decidedBy: actor.fullName,
         },
         studentApplication: submittedApplication(portalState.studentApplications[id] || current.studentApplication),
       };
@@ -999,9 +1048,9 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
         track: 'INDIVIDUAL',
         applicationId: id,
         action: 'RECORD_INDIVIDUAL_COMMITTEE_DECISION',
-        actorId: actor.id,
-        actorName: actor.name,
-        actorRole: actor.role,
+        actorId: actor.userId,
+        actorName: actor.fullName,
+        actorRole: actor.activeRole,
         details: `Hội đồng ghi nhận kết quả cá nhân: ${outcome}`,
       });
 
@@ -1011,61 +1060,70 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
 
   router.post(
     '/individual/results/publish',
-    requireAllowedRoles('CITY_COMMITTEE'),
+    ...committeeOnly,
     (req: Request, res: Response): void => {
-      const { decisionNumber } = (req.body || {}) as { decisionNumber?: string };
-      const finalDecisionNo = decisionNumber || '108/QĐ-HSV-ĐHĐN';
-      let publishedCount = 0;
-
-      portalState.individualStaffRecords = portalState.individualStaffRecords.map((rec) => {
-        if (rec.finalResultSummary?.outcome) {
-          publishedCount++;
-          const stuApp = portalState.studentApplications[rec.applicationId];
-          if (stuApp) {
-            stuApp.status =
-              rec.finalResultSummary.outcome === 'not_recognized'
-                ? 'not_recognized'
-                : 'recognized';
-            stuApp.reviewStage = 'COMPLETED';
-            stuApp.decisionCode = finalDecisionNo;
-            stuApp.awardedAt = new Date().toLocaleDateString('vi-VN');
-          }
-          return {
-            ...rec,
-            workflowStatus:
-              rec.finalResultSummary.outcome === 'not_recognized'
-                ? 'finalized_not_recognized'
-                : 'finalized_recognized',
-            finalResultSummary: {
-              ...rec.finalResultSummary,
-              isPublished: true,
-              decisionNumber: finalDecisionNo,
-              publishedAt: new Date().toISOString(),
-            },
-          };
-        }
-        return rec;
-      });
-      savePortalStateToDisk();
-
-      if (publishedCount === 0) {
-        publishedCount = 1;
+      const parsed = publicationSchema.safeParse(req.body);
+      if (!parsed.success || new Set(parsed.data.decisions.map(d => d.applicationId)).size !== parsed.data.decisions.length) {
+        res.status(400).json({ success: false, error: 'Vui lòng kiểm tra danh sách công bố.' });
+        return;
       }
 
-      const actor = resolveSessionActor(req);
+      // Validate the entire cohort before publishing. Later arrivals wait for the next batch.
+      const { decisionNumber, decisions } = parsed.data;
+      const records = new Map(portalState.individualStaffRecords.map(r => [r.applicationId, r]));
+      for (const { applicationId, outcome } of decisions) {
+        assertNoPortalSubmission('INDIVIDUAL', applicationId);
+        const result = records.get(applicationId)?.finalResultSummary;
+        if (!result || result.isPublished || result.outcome !== outcome || !portalState.studentApplications[applicationId]) {
+          res.status(409).json({ success: false, error: 'Danh sách đã thay đổi. Vui lòng tải lại và kiểm tra kết quả.' });
+          return;
+        }
+      }
+
+      const selected = new Set(decisions.map(d => d.applicationId));
+      const now = new Date();
+      const students = { ...portalState.studentApplications };
+      portalState.individualStaffRecords = portalState.individualStaffRecords.map(rec => {
+        const id = rec.applicationId;
+        if (!selected.has(id)) return rec;
+        const outcome = rec.finalResultSummary.outcome;
+        students[id] = {
+          ...students[id],
+          status: outcome,
+          reviewStage: 'COMPLETED',
+          decisionCode: decisionNumber,
+          awardedAt: now.toLocaleDateString('vi-VN'),
+          councilFeedback: undefined,
+        };
+        return {
+          ...rec,
+          studentApplication: submittedApplication(students[id]),
+          workflowStatus: outcome === 'recognized' ? 'finalized_recognized' : 'finalized_not_recognized',
+          finalResultSummary: {
+            ...rec.finalResultSummary,
+            isPublished: true,
+            decisionNumber,
+            publishedAt: now.toISOString(),
+          },
+        };
+      });
+      portalState.studentApplications = students;
+      savePortalStateToDisk();
+
+      const actor = req.actor!;
       appendPortalAuditLog({
         track: 'INDIVIDUAL',
         action: 'PUBLISH_INDIVIDUAL_RESULTS',
-        actorId: actor.id,
-        actorName: actor.name,
-        actorRole: actor.role,
-        details: `Công bố quyết định Sinh viên 5 Tốt cấp Đại học Đà Nẵng (${finalDecisionNo})`,
+        actorId: actor.userId,
+        actorName: actor.fullName,
+        actorRole: actor.activeRole,
+        details: `Công bố quyết định Sinh viên 5 Tốt cấp Đại học Đà Nẵng (${decisionNumber})`,
       });
 
       res.status(200).json({
         success: true,
-        publishedCount,
-        decisionNumber: finalDecisionNo,
+        publishedCount: selected.size,
+        decisionNumber,
       });
     }
   );

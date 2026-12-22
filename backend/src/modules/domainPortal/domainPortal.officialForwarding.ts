@@ -8,7 +8,7 @@ type OfficialForwarding = {
 };
 
 // Project the file flag once per batch. Never include the PDF in application rows.
-export async function readOfficialForwardings(db: Pick<PrismaClient, '$queryRaw'>) {
+export async function readOfficialForwardings(db: Pick<PrismaClient, '$queryRaw'>, seasonId?: string) {
   const rows = await db.$queryRaw`
     WITH sent AS MATERIALIZED (
       SELECT b.id AS "batchId", b."schoolReviewUnitId" AS "unitId", b."seasonId",
@@ -16,7 +16,7 @@ export async function readOfficialForwardings(db: Pick<PrismaClient, '$queryRaw'
         coalesce(left(b."decisionFileUrl", 40) LIKE 'data:application/pdf;base64,JVBERi%', false) AS "documentAvailable"
       FROM "SchoolForwardingBatch" b
       JOIN "AwardSeason" s ON s.id = b."seasonId" AND s."isActive"
-      WHERE b.status = 'FORWARDED' AND b."submittedAt" IS NOT NULL
+      WHERE (${seasonId ?? ''} = '' OR b."seasonId" = ${seasonId ?? ''}) AND b.status = 'FORWARDED' AND b."submittedAt" IS NOT NULL
         AND nullif(trim(b."decisionFileId"), '') IS NOT NULL
     )
     SELECT b."batchId", b."unitId", b."submittedAt", b."documentAvailable",

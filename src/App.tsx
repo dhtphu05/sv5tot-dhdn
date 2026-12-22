@@ -10,6 +10,7 @@
 
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { isStudentVisibleSupplement } from './components/supplement/supplementHelpers';
+import { publishedResultNotification } from './components/notifications/notificationResolver';
 import { NotificationFilterTab } from './components/notifications/StudentNotificationsView';
 import {
   StudentNotificationItem,
@@ -763,33 +764,9 @@ export default function App() {
           });
         });
 
-        if (st === 'recognized' || st === 'not_recognized') {
-          synthesizedNotifs.unshift({
-            id: `notif-res-${hydratedApp.applicationId}`,
-            type: 'result_published',
-            isActionable: false,
-            isActionResolved: true,
-            isRead: false,
-            priority: 4,
-            timeGroup: 'today',
-            title:
-              st === 'recognized'
-                ? 'Chúc mừng! Kết quả xét chọn Sinh viên 5 tốt đã được công bố'
-                : 'Thông báo kết quả xét chọn Sinh viên 5 tốt cấp Đại học Đà Nẵng',
-            message:
-              st === 'recognized'
-                ? `Hồ sơ ${hydratedApp.applicationId} đã được công nhận danh hiệu Sinh viên 5 tốt cấp Đại học Đà Nẵng${
-                    hydratedApp.decisionCode ? ` (Quyết định ${hydratedApp.decisionCode})` : ''
-                  }.`
-                : hydratedApp.councilFeedback ||
-                  `Hội đồng xét chọn đã hoàn tất đợt xét duyệt đối với hồ sơ ${hydratedApp.applicationId}.`,
-            timestamp: hydratedApp.awardedAt || 'Vừa cập nhật',
-            actionLabel: 'Xem kết quả',
-            target: {
-              targetType: 'RESULT',
-              applicationId: hydratedApp.applicationId,
-            },
-          });
+        const resultNotification = publishedResultNotification(hydratedApp);
+        if (resultNotification) {
+          synthesizedNotifs.unshift(resultNotification);
         } else if (!isDraftApp) {
           synthesizedNotifs.push({
             id: `notif-sub-${hydratedApp.applicationId}`,
@@ -801,13 +778,13 @@ export default function App() {
             timeGroup: 'earlier',
             title:
               st === 'all_reviewed'
-                ? 'Đã hoàn tất thẩm định 5 tiêu chí — Chờ Hội đồng xét chọn'
+                ? 'Đã hoàn tất thẩm định 5 tiêu chí · Chờ công bố'
                 : hydratedApp.reviewStage === 'CITY'
                 ? 'Hồ sơ đã được chuyển lên Hội Sinh viên Đại học Đà Nẵng'
                 : 'Hồ sơ đã được nộp về Đơn vị xét sơ tuyển',
             message:
               st === 'all_reviewed'
-                ? 'Hồ sơ của bạn đã được thẩm định đủ 5 tiêu chí và chuyển sang Hội đồng xét chọn cấp Đại học Đà Nẵng.'
+                ? 'Hồ sơ của bạn đã được thẩm định đủ 5 tiêu chí. Bạn sẽ nhận thông báo khi Hội đồng công bố kết quả.'
                 : `Hồ sơ ${hydratedApp.applicationId} đang được xử lý tại ${
                     hydratedApp.reviewStage === 'CITY'
                       ? 'Hội Sinh viên Việt Nam Đại học Đà Nẵng'
