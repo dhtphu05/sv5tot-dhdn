@@ -71,6 +71,9 @@ describe('Backend V2: School Forwarding Batch Domain Service Unit Tests (SRW-1)'
     ];
   });
 
+  const pdf = Buffer.from('%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n');
+  const pdfUrl = 'data:application/pdf;base64,' + pdf.toString('base64');
+
   // Helper to attach valid decision document
   async function attachValidDoc(actor: AuthenticatedActor, batchSeason: string = seasonId) {
     return service.attachDecisionDocument(actor, {
@@ -82,7 +85,8 @@ describe('Backend V2: School Forwarding Batch Domain Service Unit Tests (SRW-1)'
       signedByTitle: 'Giám đốc Đại học Đà Nẵng',
       fileId: 'doc-decision-udn-2026.pdf',
       fileName: '182_QD_DHDN_Danh_sach_SV5T_de_xuat.pdf',
-      fileSize: 1048576,
+      fileSize: pdf.length,
+      fileUrl: pdfUrl,
     });
   }
 
@@ -283,10 +287,56 @@ describe('Backend V2: School Forwarding Batch Domain Service Unit Tests (SRW-1)'
       seasonId,
       fileId: 'file-pdf-clean',
       fileName: 'to_trinh_ky_so.pdf',
-      fileSize: 2048,
+      fileSize: pdf.length,
+      fileUrl: pdfUrl,
     });
     assert.equal(pdfOnlyResult.decisionFileId, 'file-pdf-clean');
     assert.equal(pdfOnlyResult.decisionFileName, 'to_trinh_ky_so.pdf');
+  });
+
+  it('rejects missing, temporary, damaged and mis-sized replacements without overwriting the attachment', async () => {
+    const original = await attachValidDoc(mockUdnActor);
+    const replacement = { seasonId, fileId: 'new-file', fileName: 'new.pdf', fileSize: pdf.length };
+    for (const payload of [
+      {},
+      { fileUrl: 'blob:https://sinhvien5tot.udn.vn/test' },
+      { fileUrl: 'https://example.invalid/test.pdf' },
+      { fileUrl: pdfUrl.replace('JVBE', 'XXXX') },
+      { fileUrl: pdfUrl.replace('JVBE', '!VBE') },
+      { fileUrl: 'data:application/pdf;base64,' + pdf.subarray(0, -6).toString('base64'), fileSize: pdf.length - 6 },
+      { fileUrl: pdfUrl, fileSize: pdf.length + 1 },
+      { fileUrl: pdfUrl, fileSize: 20 * 1024 * 1024 + 1 },
+    ]) {
+      await assert.rejects(
+        service.attachDecisionDocument(mockUdnActor, { ...replacement, ...payload }),
+        { status: 400 }
+      );
+    }
+    assert.deepEqual(await service.getBatch(mockUdnActor, seasonId), original);
+  });
+
+  it('blocks confirmation of old blob-only drafts until a durable PDF is attached', async () => {
+    const draft = await service.saveBatchDraft(mockUdnActor, { seasonId, selectedApplicationIds: ['app-dut-1'] });
+    fakeRepo.batches.set(draft.id, {
+      ...draft, decisionFileId: 'old', decisionFileName: 'legacy.pdf',
+      decisionFileSize: pdf.length, decisionFileUrl: 'blob:https://sinhvien5tot.udn.vn/test',
+    });
+    await assert.rejects(service.confirmBatchForwarding(mockUdnActor, { seasonId }), { status: 400 });
+    assert.equal((await service.getBatch(mockUdnActor, seasonId))?.status, 'DRAFT');
+    await attachValidDoc(mockUdnActor);
+    assert.equal((await service.confirmBatchForwarding(mockUdnActor, { seasonId })).status, 'FORWARDED');
+  });
+
+  it('preserves idempotent retries of legacy forwarded batches with a blob URL', async () => {
+    await service.saveBatchDraft(mockUdnActor, { seasonId, selectedApplicationIds: ['app-dut-1'] });
+    const batch = await attachValidDoc(mockUdnActor);
+    const input = { seasonId, idempotencyKey: 'legacy' };
+    await service.confirmBatchForwarding(mockUdnActor, input);
+    const legacy = { ...fakeRepo.batches.get(batch.id)!, decisionFileUrl: 'blob:https://sinhvien5tot.udn.vn/test' };
+    fakeRepo.batches.set(batch.id, legacy);
+    const result = await service.confirmBatchForwarding(mockUdnActor, input);
+    assert.equal(result.isDuplicateCallIdempotent, true);
+    assert.deepEqual(await service.getBatch(mockUdnActor, seasonId), legacy);
   });
 
   it('13. Already forwarded application rejected from new batch inclusion', async () => {
@@ -511,4 +561,20 @@ describe('Backend V2: School Forwarding Batch Domain Service Unit Tests (SRW-1)'
     assert.equal(fakeRepo.auditEvents[2].action, 'CONFIRM_ONE_TIME_SCHOOL_FORWARDING_BATCH');
     assert.equal(fakeRepo.auditEvents[2].metadata.idempotencyKey, 'audit-test-key');
   });
+});
+
+it('retries a saved school draft when optional decision fields came back as null', async () => {
+  const { SaveBatchDraftSchema, AttachDecisionDocumentSchema } =
+    await import('../../src/modules/schoolReviews/schoolForwardingBatch.schemas');
+  const metadata = {
+    decisionNumber: null, decisionTitle: null, decisionDate: null, signedByName: null, signedByTitle: null,
+  };
+  const draft = SaveBatchDraftSchema.parse({ seasonId: 'season', decisionMetadata: metadata });
+  assert.equal(draft.decisionMetadata?.decisionNumber, undefined);
+  const file = Buffer.from('%PDF-1.7\n%%EOF\n');
+  const attachment = AttachDecisionDocumentSchema.parse({
+    seasonId: 'season', ...metadata, fileId: 'retry', fileName: 'retry.pdf', fileSize: file.length,
+    fileUrl: 'data:application/pdf;base64,' + file.toString('base64'),
+  });
+  assert.equal(attachment.signedByName, undefined);
 });

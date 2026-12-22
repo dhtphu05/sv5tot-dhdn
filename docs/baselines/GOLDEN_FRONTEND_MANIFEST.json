@@ -2,7 +2,7 @@
   "baselineName": "5TOT_DANANG_GOLDEN_FRONTEND_S487A_R3",
   "version": "2.0.0",
   "createdAt": "2026-11-01T04:13:32.808Z",
-  "totalProtectedFiles": 529,
+  "totalProtectedFiles": 533,
   "files": [
     {
       "path": "index.html",
@@ -1541,8 +1541,8 @@
     },
     {
       "path": "src/features/staff-workflow/useStaffWorkflowCoordination.ts",
-      "sizeBytes": 62720,
-      "sha256": "f31517096861dd73fdaf1b029e295d7c104bb39964aaa0960d2a75b91a2725b8"
+      "sizeBytes": 62998,
+      "sha256": "3c077a294551222fcc2ad3a2122b40eee07f0dd0fb31a9b15316e84b99481645"
     },
     {
       "path": "src/features/student-application/useStudentDeclarationAndEvidenceModals.ts",
@@ -1606,8 +1606,8 @@
     },
     {
       "path": "src/pages/school-backoffice/SchoolRecommendationForwardingPage.tsx",
-      "sizeBytes": 23033,
-      "sha256": "dda5da320947832b960e955d422b4f8defbdbdce9f6fe790eb41b322a5d50b12"
+      "sizeBytes": 23857,
+      "sha256": "fc7b81707c73b25beed4555c55a35dd10fff3abda1490b4279510e9649148f7e"
     },
     {
       "path": "src/pages/school-backoffice/SchoolSupplementsPage.tsx",
@@ -1615,9 +1615,14 @@
       "sha256": "559c609e41ab5bc20bb17a8e1f3aca4d797bc1c6f153cec87b17a9ebac6d364b"
     },
     {
+      "path": "src/pages/school-backoffice/schoolDecisionPdf.ts",
+      "sizeBytes": 1815,
+      "sha256": "ac137af818cd20bc952f15743b869b477984a4fcdb3820f0e0d229e6ce26536e"
+    },
+    {
       "path": "src/pages/staff-portal/StaffPortalPage.tsx",
-      "sizeBytes": 26911,
-      "sha256": "7fbb78947569468248f4581b1aaffbab1e86dbd1f5404a8f4ee69f1283701530"
+      "sizeBytes": 27070,
+      "sha256": "e42a1e5d7fd65d204a2aef108c796d5fff045914cce36e53079c016a34bc76dc"
     },
     {
       "path": "src/pages/student-portal/StudentPortalPage.tsx",
@@ -1738,6 +1743,11 @@
       "path": "src/staff/analyticsSelectors.ts",
       "sizeBytes": 930,
       "sha256": "ebc82fced0e15e485b6018fde7efdc2dfa88cbba5c8a24e8be1019c52473031c"
+    },
+    {
+      "path": "src/staff/cityAttention.ts",
+      "sizeBytes": 980,
+      "sha256": "9840419e39a95f2e62a5538776b6cf672071d169fedc95538b18cf00f65b6dc6"
     },
     {
       "path": "src/staff/collective/collectiveDecisionOperations.ts",
@@ -2336,8 +2346,8 @@
     },
     {
       "path": "src/staff/types.ts",
-      "sizeBytes": 10429,
-      "sha256": "561fc32d69ad2617dd4439b89deb7f075060fc36dddafef0966aa13ee328abf8"
+      "sizeBytes": 10653,
+      "sha256": "8c8b12135e55bdef1990df33479d6a35974e71196ed151e1296c0d838d44d1d6"
     },
     {
       "path": "src/test/aiCommitteeSecretary.test.ts",
@@ -2353,6 +2363,11 @@
       "path": "src/test/aiReviewCopilotUx4.test.ts",
       "sizeBytes": 21540,
       "sha256": "cbb7e996a8764e903d23c8a1b762ffc8b73429a81c5bfa8b63e03e3dd8ac921a"
+    },
+    {
+      "path": "src/test/cityAttentionQueue.test.ts",
+      "sizeBytes": 5784,
+      "sha256": "071632b70b34a81c56db1651f1b2cf7407b3ec7bd63882564baa82e3c9ff99dc"
     },
     {
       "path": "src/test/collectiveCommitteeIntegration.test.ts",
@@ -2438,6 +2453,11 @@
       "path": "src/test/schoolBatchForwardingSrw3.test.ts",
       "sizeBytes": 21454,
       "sha256": "e3556462d6bf5b1ca115494ef8484d370e8b77994eaee50741950dc8d0f1753e"
+    },
+    {
+      "path": "src/test/schoolDecisionPdf.test.ts",
+      "sizeBytes": 2461,
+      "sha256": "3c2b3e36aba09fd658151830aae61f614064808753cde71b0c05475a51e573a8"
     },
     {
       "path": "src/test/sessionGuardAndLoginRedirect.test.ts",
@@ -2596,8 +2616,8 @@
     },
     {
       "path": "src/widgets/staff-backoffice/StaffQueueAndUtilityViews.tsx",
-      "sizeBytes": 32328,
-      "sha256": "bed785fec4bc6b09a893cfd4c7377fe1fe75acce7248f461f5b00cea60dcbf40"
+      "sizeBytes": 34369,
+      "sha256": "0beef28fbb1d88f7ea62e5129d4f27eef872fa17fe58cf9e8d55fcf67fd733cb"
     },
     {
       "path": "src/widgets/staff-backoffice/StaffWhiteBirdReviewRoute.tsx",

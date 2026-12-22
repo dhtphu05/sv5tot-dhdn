@@ -23,6 +23,7 @@ import {
   StaffRouteId,
   StaffUser,
 } from '../../staff/types';
+import { getCityAttentionApplications } from '../../staff/cityAttention';
 import { CURRENT_STAFF_SEASON } from '../../staff/fixtures/staffDataset';
 import {
   SharedOperationalTable,
@@ -206,6 +207,17 @@ export const StaffDeadlinesRouteView: React.FC<{ activeSeasonLabel?: string }> =
   );
 };
 
+function renderOfficialForwarding(app: StaffApplicationRecord) {
+  return (
+    <div className="text-[12px] font-semibold text-[#0B64A0]">
+      Đã chuyển chính thức
+      <div className="text-[11px] font-normal text-[#607483]">
+        {app.officialSchoolForwarding?.documentAvailable ? 'Đã kèm công văn PDF' : 'Chưa có tệp công văn'}
+      </div>
+    </div>
+  );
+}
+
 export interface StaffApplicationQueueRouteViewProps {
   currentUser: StaffUser;
   activeRouteId: StaffRouteId;
@@ -246,7 +258,7 @@ export const StaffApplicationQueueRouteView: React.FC<
   onSetStatusFilter,
   institutionFilter,
   onSetInstitutionFilter,
-  applicationTypeFilter,
+  applicationTypeFilter: selectedType,
   onSetApplicationTypeFilter,
   selectedRowKey,
   onSetSelectedRowKey,
@@ -263,16 +275,11 @@ export const StaffApplicationQueueRouteView: React.FC<
     useState<CriteriaMetFilterKey>('all');
   const [isExporting, setIsExporting] = useState(false);
 
+  const isAttention = activeRouteId === 'attention';
+  const applicationTypeFilter = isAttention ? 'individual' : selectedType;
   const baseRouteApplications = (() => {
-    if (activeRouteId === 'attention') {
-      return applications.filter(
-        (a) =>
-          a.workflowStatus === 'supplement_returned' ||
-          a.workflowStatus === 'needs_recheck' ||
-          a.workflowStatus === 'assigned_not_started' ||
-          a.workflowStatus === 'unassigned' ||
-          a.isAging
-      );
+    if (isAttention) {
+      return getCityAttentionApplications(applications);
     }
     if (activeRouteId === 'supplements') {
       return applications.filter(
@@ -289,6 +296,14 @@ export const StaffApplicationQueueRouteView: React.FC<
       return b.updatedSortKey - a.updatedSortKey;
     });
   })();
+
+  if (baseRouteApplications === null) {
+    return (
+      <p className="p-8" role="alert">
+        Không xác minh được các lô hồ sơ đã chuyển chính thức. Vui lòng tải lại trang.
+      </p>
+    );
+  }
 
   const filteredApplications = baseRouteApplications.filter((app) => {
     if (statusFilter !== 'all') {
@@ -329,6 +344,16 @@ export const StaffApplicationQueueRouteView: React.FC<
     }
     return true;
   });
+
+  const missingDocuments = new Map<string, string>();
+  if (isAttention) {
+    for (const app of filteredApplications) {
+      const batch = app.officialSchoolForwarding;
+      if (batch && !batch.documentAvailable) {
+        missingDocuments.set(batch.batchId, app.schoolReviewUnitName || app.institution.officialName);
+      }
+    }
+  }
 
   const handleExportExcel = () => {
     setIsExporting(true);
@@ -503,6 +528,16 @@ export const StaffApplicationQueueRouteView: React.FC<
         </div>
       )}
 
+      {isAttention ? (
+        <div className="space-y-1 text-[13px] text-[#526B7C]">
+          <p>Hồ sơ cá nhân đã được trường chuyển chính thức và đang chờ ĐHĐN hoàn tất thẩm định.</p>
+          {Array.from(missingDocuments, ([batchId, unitName]) => (
+            <p key={batchId} className="text-[#92400E]" role="status">
+              {unitName} · Lô {batchId} chưa có tệp công văn PDF để xem.
+            </p>
+          ))}
+        </div>
+      ) : (
       <div className="flex items-center gap-1.5 p-1 bg-[#EEF4F8] rounded-[10px] w-fit">
         <button
           type="button"
@@ -547,6 +582,7 @@ export const StaffApplicationQueueRouteView: React.FC<
           </span>
         </button>
       </div>
+      )}
 
       <div className="bg-white p-3.5 rounded-[12px] border border-[#D4E2EC] flex flex-wrap items-center justify-between gap-3">
         <div className="relative flex-1 min-w-[240px] max-w-[380px]">
@@ -585,7 +621,7 @@ export const StaffApplicationQueueRouteView: React.FC<
             <option value="supplement_requested">Cần bổ sung (Chờ SV)</option>
             <option value="supplement_returned">Đã nhận bổ sung</option>
             <option value="needs_recheck">Cần xem lại / Cần xem xét thêm</option>
-            <option value="review_completed">Đã hoàn tất xét</option>
+            {!isAttention && <option value="review_completed">Đã hoàn tất xét</option>}
           </select>
 
           <select
@@ -674,7 +710,11 @@ export const StaffApplicationQueueRouteView: React.FC<
             <SharedOperationalTable
               variant="operational"
               ariaLabel={pageTitle}
-              columns={applicationTableColumns}
+              columns={isAttention ? applicationTableColumns.map((column) =>
+                column.key === 'schoolPreliminary'
+                  ? { ...column, renderCell: renderOfficialForwarding }
+                  : column
+              ) : applicationTableColumns}
               data={filteredApplications}
               getRowKey={(r) => r.applicationId}
               selectedRowKey={selectedRowKey}
@@ -744,7 +784,7 @@ export const StaffApplicationQueueRouteView: React.FC<
                       <div className="font-semibold">
                         {app.institution.officialName}
                       </div>
-                      {isRecommended && (
+                      {isAttention ? renderOfficialForwarding(app) : isRecommended && (
                         <div className="text-[11px] text-[#0B64A0] font-bold mt-1 flex items-center gap-1">
                           <CheckCircle2 size={12} className="text-[#0D78AE]" />
                           <span>Đề xuất cấp ĐHĐN (Đã kèm văn bản PDF)</span>

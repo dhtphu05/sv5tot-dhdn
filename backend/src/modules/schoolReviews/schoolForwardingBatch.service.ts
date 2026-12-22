@@ -16,6 +16,33 @@ import type {
 } from './schoolForwardingBatch.types';
 import { ApiError } from '../../shared/errors/apiError';
 import crypto from 'node:crypto';
+import { MAX_DECISION_FILE_BYTES, DECISION_PDF_PREFIX } from './schoolForwardingBatch.schemas';
+
+function validateDecisionPdf(fileName?: string, fileSize?: number, fileUrl?: string) {
+  if (!fileName?.toLowerCase().endsWith('.pdf')) {
+    throw ApiError.badRequest('Văn bản quyết định chính thức phải là tệp định dạng PDF (.pdf).', 'INVALID_DOCUMENT_FORMAT');
+  }
+  if (!fileSize || !Number.isInteger(fileSize) || fileSize < 0 || fileSize > MAX_DECISION_FILE_BYTES) {
+    throw ApiError.badRequest('Dung lượng tệp quyết định không hợp lệ (tối đa 20 MB).', 'INVALID_DOCUMENT_SIZE');
+  }
+
+  const invalidPdf = () => ApiError.badRequest(
+    'Tệp công văn thiếu dữ liệu hoặc không phải PDF hợp lệ. Vui lòng chọn lại tệp PDF gốc.',
+    'INVALID_DECISION_PDF'
+  );
+  if (!fileUrl?.startsWith(DECISION_PDF_PREFIX)) throw invalidPdf();
+  const encoded = fileUrl.slice(DECISION_PDF_PREFIX.length);
+  if (encoded.length !== 4 * Math.ceil(fileSize / 3)) throw invalidPdf();
+
+  // Buffer.from ignores malformed base64 characters. Require an exact round trip.
+  const bytes = Buffer.from(encoded, 'base64');
+  if (
+    bytes.length !== fileSize ||
+    !/^%PDF-\d\.\d/.test(bytes.toString('latin1', 0, 8)) ||
+    !/%%EOF\s*$/.test(bytes.subarray(-1024).toString('latin1')) ||
+    bytes.toString('base64') !== encoded
+  ) throw invalidPdf();
+}
 
 export class SchoolForwardingBatchService {
   constructor(
@@ -103,13 +130,7 @@ export class SchoolForwardingBatchService {
     if (!input.fileId || !input.fileId.trim()) {
       throw ApiError.badRequest('Tệp đính kèm văn bản quyết định là bắt buộc.', 'DECISION_FILE_REQUIRED');
     }
-    if (!input.fileName || !input.fileName.toLowerCase().endsWith('.pdf')) {
-      throw ApiError.badRequest('Văn bản quyết định chính thức phải là tệp định dạng PDF (.pdf).', 'INVALID_DOCUMENT_FORMAT');
-    }
-    const maxSizeBytes = 25 * 1024 * 1024; // 25 MB
-    if (input.fileSize <= 0 || input.fileSize > maxSizeBytes) {
-      throw ApiError.badRequest('Dung lượng tệp quyết định không hợp lệ (tối đa 25MB).', 'INVALID_DOCUMENT_SIZE');
-    }
+    validateDecisionPdf(input.fileName, input.fileSize, input.fileUrl);
 
     const batch = await this.batchRepo.attachDecisionDocument(unitId, input, actor.userId);
 
@@ -184,12 +205,14 @@ export class SchoolForwardingBatchService {
     }
 
     // 5. Decision document validation (LEAN-4.2 PDF-only requirement)
-    if (!batch.decisionFileId) {
+    if (!batch.decisionFileId?.trim()) {
       throw ApiError.badRequest(
         'Bắt buộc phải đính kèm tệp văn bản PDF đề nghị của đơn vị trước khi chuyển danh sách lên cấp Đại học Đà Nẵng.',
         'MISSING_DECISION_DOCUMENT'
       );
     }
+
+    validateDecisionPdf(batch.decisionFileName, batch.decisionFileSize, batch.decisionFileUrl);
 
     // 6. Application eligibility re-validation before commit
     const eligibility = await this.batchRepo.validateApplicationEligibility(

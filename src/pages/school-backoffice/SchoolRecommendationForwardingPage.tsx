@@ -34,6 +34,7 @@ import {
 } from '../../widgets/school-backoffice/SchoolForwardingTable';
 import { SchoolForwardingModals } from '../../widgets/school-backoffice/SchoolForwardingModals';
 import { resolveDomainServices } from '../../entities/services/modeResolver';
+import { hasDecisionPdfData, readDecisionPdf } from './schoolDecisionPdf';
 
 export interface SchoolRecommendationForwardingPageProps {
   currentUser: StaffUser;
@@ -171,9 +172,14 @@ export const SchoolRecommendationForwardingPage: React.FC<
     useState<StaffApplicationRecord | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const readVersion = useRef(0);
+  const [documentState, setDocumentState] = useState<'loading' | 'reading' | 'ready'>('loading');
 
   // Load existing batch status from services on mount
   useEffect(() => {
+    setDocumentState('loading');
+    setUploadError(null);
+    setActionSuccessNotice(null);
     setDecisionDoc(null);
     setDocNumberInput('');
     setDocTitleInput('');
@@ -230,13 +236,16 @@ export const SchoolRecommendationForwardingPage: React.FC<
         }
       } catch {
         // Fallback gracefully in offline / initial mode
+      } finally {
+        if (isMounted) setDocumentState('ready');
       }
     }
     loadBatch();
     return () => {
       isMounted = false;
+      readVersion.current += 1;
     };
-  }, [currentUser, userUnitId, seasonId]);
+  }, [currentUser.id, currentUser.fullName, currentUser.primaryRole, userUnitId, seasonId]);
 
   // Selection mutation handlers (LEAN-4.1)
   const handleToggleSelectApp = (appId: string) => {
@@ -300,50 +309,34 @@ export const SchoolRecommendationForwardingPage: React.FC<
   };
 
   // Handle local decision document file upload
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    e.target.value = '';
+    if (!file || batchStatus !== 'DRAFT' || documentState !== 'ready' || isConfirmingBatch) return;
 
-    if (!file.name.toLowerCase().endsWith('.pdf')) {
-      setUploadError('Chỉ chấp nhận tệp văn bản định dạng .PDF');
-      return;
-    }
-
-    if (file.size > 20 * 1024 * 1024) {
-      setUploadError('Dung lượng tệp vượt quá giới hạn tối đa 20 MB');
-      return;
-    }
-
+    const version = ++readVersion.current;
     setUploadError(null);
-    const objectUrl = URL.createObjectURL(file);
-    const baseDoc: DecisionDocumentMetadata = {
-      fileId: `doc-${Date.now()}`,
-      fileName: file.name,
-      fileSize: file.size,
-      fileUrl: objectUrl,
-      // Preserve historical metadata if present on existing doc, never fabricate
-      decisionNumber: decisionDoc?.decisionNumber,
-      decisionTitle: decisionDoc?.decisionTitle,
-      decisionDate: decisionDoc?.decisionDate,
-      signedByName: decisionDoc?.signedByName,
-      signedByTitle: decisionDoc?.signedByTitle,
-    };
-    setDecisionDoc(baseDoc);
-    if (file.size <= 10 * 1024 * 1024) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          setDecisionDoc((prev) =>
-            prev && prev.fileId === baseDoc.fileId
-              ? { ...prev, fileUrl: reader.result as string }
-              : prev
-          );
-        }
-      };
-      reader.readAsDataURL(file);
+    setActionSuccessNotice(null);
+    setDocumentState('reading');
+    try {
+      const fileUrl = await readDecisionPdf(file);
+      if (version !== readVersion.current) return;
+      setDecisionDoc({
+        ...decisionDoc,
+        fileId: `doc-${Date.now()}`,
+        fileName: file.name,
+        fileSize: file.size,
+        fileUrl,
+      });
+      setIsEditingDocMeta(false);
+      setActionSuccessNotice(`Đã đính kèm tệp văn bản "${file.name}" thành công.`);
+    } catch (err) {
+      if (version === readVersion.current) {
+        setUploadError(err instanceof Error ? err.message : 'Không thể đọc công văn. Vui lòng chọn lại tệp PDF.');
+      }
+    } finally {
+      if (version === readVersion.current) setDocumentState('ready');
     }
-    setIsEditingDocMeta(false);
-    setActionSuccessNotice(`Đã đính kèm tệp văn bản "${file.name}" thành công.`);
   };
 
   const handleSaveDocMeta = () => {
@@ -383,6 +376,11 @@ export const SchoolRecommendationForwardingPage: React.FC<
     return Array.from(countMap.values());
   }, [selectedAppsList]);
 
+  const hasDoc = Boolean(
+    documentState === 'ready' && decisionDoc?.fileId &&
+    hasDecisionPdfData(decisionDoc.fileUrl, decisionDoc.fileSize)
+  );
+
   // Pre-forwarding validation rules (LEAN-4.1)
   const validationChecklist = useMemo<PreValidationCheckItem[]>(() => {
     const checks: PreValidationCheckItem[] = [];
@@ -398,7 +396,6 @@ export const SchoolRecommendationForwardingPage: React.FC<
     });
 
     // 2. Decision document attached (.PDF file)
-    const hasDoc = Boolean(decisionDoc?.fileId);
     checks.push({
       label: hasDoc
         ? `Đã đính kèm tệp văn bản PDF (${decisionDoc?.fileName || 'van_ban_de_nghi.pdf'})`
@@ -406,7 +403,11 @@ export const SchoolRecommendationForwardingPage: React.FC<
       passed: hasDoc,
       message: hasDoc
         ? undefined
-        : 'Bắt buộc đính kèm tệp văn bản PDF đề nghị của đơn vị trước khi gửi.',
+        : documentState !== 'ready'
+          ? 'Vui lòng đợi hệ thống đọc xong công văn.'
+          : decisionDoc
+            ? 'Công văn đã lưu thiếu dữ liệu. Vui lòng tải lại tệp PDF gốc trước khi gửi.'
+            : 'Bắt buộc đính kèm tệp văn bản PDF đề nghị của đơn vị trước khi gửi.',
     });
 
     // 3. Batch not already forwarded
@@ -436,7 +437,7 @@ export const SchoolRecommendationForwardingPage: React.FC<
     });
 
     return checks;
-  }, [selectedAppIds.length, decisionDoc, batchStatus, selectedAppsList, userUnitId]);
+  }, [selectedAppIds.length, decisionDoc, hasDoc, documentState, batchStatus, selectedAppsList, userUnitId]);
 
   const canForwardBatch = validationChecklist.every((c) => c.passed);
 
@@ -455,27 +456,20 @@ export const SchoolRecommendationForwardingPage: React.FC<
         unitId: userUnitId,
       };
 
-      // 1. Save draft with current selection
+      // Only the attachment endpoint needs the PDF bytes.
+      const { decisionNumber, decisionTitle, decisionDate, signedByName, signedByTitle } = decisionDoc;
       await services.schoolReview.saveSchoolForwardingBatchDraft({
         seasonId,
         selectedApplicationIds: selectedAppIds,
         forwardingNote: forwardBatchNote.trim(),
-        decisionMetadata: decisionDoc,
+        decisionMetadata: { decisionNumber, decisionTitle, decisionDate, signedByName, signedByTitle },
         actor,
       });
 
       // 2. Attach document
       await services.schoolReview.attachSchoolDecisionDocument({
         seasonId,
-        decisionNumber: decisionDoc.decisionNumber,
-        decisionTitle: decisionDoc.decisionTitle,
-        decisionDate: decisionDoc.decisionDate,
-        signedByName: decisionDoc.signedByName,
-        signedByTitle: decisionDoc.signedByTitle,
-        fileId: decisionDoc.fileId,
-        fileName: decisionDoc.fileName,
-        fileSize: decisionDoc.fileSize,
-        fileUrl: decisionDoc.fileUrl,
+        ...decisionDoc,
         actor,
       });
 
@@ -533,7 +527,7 @@ export const SchoolRecommendationForwardingPage: React.FC<
           batchId={batchId}
           forwardedAtTime={forwardedAtTime}
           forwardedByName={forwardedByName}
-          decisionDoc={decisionDoc}
+          decisionDoc={hasDoc ? decisionDoc : null}
           onPreviewDecisionDoc={setPreviewDecisionDoc}
         />
       )}
@@ -561,29 +555,38 @@ export const SchoolRecommendationForwardingPage: React.FC<
       />
 
       {/* 4. Official Decision Document Section */}
-      <SchoolDecisionDocumentSection
-        isUdn={isUdn}
-        unitName={unitName}
-        batchStatus={batchStatus}
-        decisionDoc={decisionDoc}
-        docNumberInput={docNumberInput}
-        onSetDocNumberInput={setDocNumberInput}
-        docTitleInput={docTitleInput}
-        onSetDocTitleInput={setDocTitleInput}
-        docDateInput={docDateInput}
-        onSetDocDateInput={setDocDateInput}
-        docSignerInput={docSignerInput}
-        onSetDocSignerInput={setDocSignerInput}
-        docSignerTitleInput={docSignerTitleInput}
-        onSetDocSignerTitleInput={setDocSignerTitleInput}
-        isEditingDocMeta={isEditingDocMeta}
-        onSetIsEditingDocMeta={setIsEditingDocMeta}
-        onSaveDocMeta={handleSaveDocMeta}
-        onRemoveDecisionDoc={handleRemoveDecisionDoc}
-        onPreviewDecisionDoc={setPreviewDecisionDoc}
-        onFileUpload={handleFileUpload}
-        fileInputRef={fileInputRef}
-      />
+      {documentState !== 'ready' ? (
+        <p role="status">{documentState === 'reading' ? 'Đang đọc công văn PDF…' : 'Đang tải thông tin công văn…'}</p>
+      ) : batchStatus === 'FORWARDED' && decisionDoc && !hasDoc ? (
+        <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">
+          Danh sách đã chuyển. Hệ thống chưa lưu được nội dung tệp “{decisionDoc.fileName}”.
+          Vui lòng gửi bản PDF gốc cho cán bộ ĐHĐN để bổ sung vào lô đã chuyển.
+        </p>
+      ) : (
+        <SchoolDecisionDocumentSection
+          isUdn={isUdn}
+          unitName={unitName}
+          batchStatus={batchStatus}
+          decisionDoc={hasDoc ? decisionDoc : null}
+          docNumberInput={docNumberInput}
+          onSetDocNumberInput={setDocNumberInput}
+          docTitleInput={docTitleInput}
+          onSetDocTitleInput={setDocTitleInput}
+          docDateInput={docDateInput}
+          onSetDocDateInput={setDocDateInput}
+          docSignerInput={docSignerInput}
+          onSetDocSignerInput={setDocSignerInput}
+          docSignerTitleInput={docSignerTitleInput}
+          onSetDocSignerTitleInput={setDocSignerTitleInput}
+          isEditingDocMeta={isEditingDocMeta}
+          onSetIsEditingDocMeta={setIsEditingDocMeta}
+          onSaveDocMeta={handleSaveDocMeta}
+          onRemoveDecisionDoc={handleRemoveDecisionDoc}
+          onPreviewDecisionDoc={setPreviewDecisionDoc}
+          onFileUpload={handleFileUpload}
+          fileInputRef={fileInputRef}
+        />
+      )}
 
       {/* 5. Pre-Forwarding Validation Checklist & Final Action Bar */}
       {batchStatus === 'DRAFT' && (

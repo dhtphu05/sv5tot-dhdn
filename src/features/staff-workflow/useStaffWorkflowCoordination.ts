@@ -284,6 +284,8 @@ export function useStaffWorkflowCoordination({
   const isBackendCityOfficer = isBackendMode() && staffUser.primaryRole === 'CITY_OFFICER';
   const usesCityQueue = isBackendCityOfficer &&
     ['overview', 'applications', 'attention', 'supplements'].includes(staffRouteId);
+  const trackCityQueue = usesCityQueue ||
+    (isBackendMode() && staffUser.primaryRole === 'CITY_MANAGER' && staffRouteId === 'attention');
   const [cityQueueLoad, setCityQueueLoad] = useState<{
     officerId: string;
     status: 'loading' | 'ready' | 'error';
@@ -448,7 +450,7 @@ export function useStaffWorkflowCoordination({
     if (!isBackendMode() || !isActive) return;
     if (isBackendCityOfficer && staffRouteId === 'application_review') return;
     const loadCityQueue = usesCityQueue;
-    if (loadCityQueue) setCityQueueLoad({ officerId: staffUser.id, status: 'loading' });
+    if (trackCityQueue) setCityQueueLoad({ officerId: staffUser.id, status: 'loading' });
     const token = getApiActorContext()?.token;
     let cancelled = false;
     const services = resolveDomainServices();
@@ -459,9 +461,9 @@ export function useStaffWorkflowCoordination({
       : services.individual.listApplications();
     listRequest
       .then(async (rawRecords) => {
-        if (cancelled || (loadCityQueue && getApiActorContext()?.token !== token)) return;
+        if (cancelled || (trackCityQueue && getApiActorContext()?.token !== token)) return;
         if (!Array.isArray(rawRecords)) {
-          if (loadCityQueue) setCityQueueLoad({ officerId: staffUser.id, status: 'error' });
+          if (trackCityQueue) setCityQueueLoad({ officerId: staffUser.id, status: 'error' });
           return;
         }
         const records = rawRecords.map((rec) => ({
@@ -469,9 +471,9 @@ export function useStaffWorkflowCoordination({
           criteriaReview: normalizeCriteriaReviewArray(rec.criteriaReview),
         }));
         setStaffApplications(records);
-        if (loadCityQueue) {
+        if (trackCityQueue) {
           setCityQueueLoad({ officerId: staffUser.id, status: 'ready' });
-          return;
+          if (loadCityQueue) return;
         }
         savePersistedStaffApplications(records);
 
@@ -617,7 +619,7 @@ export function useStaffWorkflowCoordination({
         }
       })
       .catch(() => {
-        if (!cancelled && loadCityQueue) setCityQueueLoad({ officerId: staffUser.id, status: 'error' });
+        if (!cancelled && trackCityQueue) setCityQueueLoad({ officerId: staffUser.id, status: 'error' });
       });
 
     services.collective
@@ -642,6 +644,7 @@ export function useStaffWorkflowCoordination({
     staffRouteId,
     isBackendCityOfficer,
     usesCityQueue,
+    trackCityQueue,
   ]);
 
   useEffect(() => {
@@ -686,7 +689,9 @@ export function useStaffWorkflowCoordination({
         const normalizedWorkspace = sanitizeBackendWorkspace(applicationId, workspace, record.currentReviewStage);
 
         setStaffApplications((previous) => previous.some((item) => item.applicationId === applicationId)
-          ? previous.map((item) => item.applicationId === applicationId ? record : item)
+          ? previous.map((item) => item.applicationId === applicationId
+              ? { ...record, officialSchoolForwarding: item.officialSchoolForwarding }
+              : item)
           : [...previous, record]);
         setOfficerStudentAppMap((previous) => ({
           ...previous,
@@ -1751,7 +1756,7 @@ export function useStaffWorkflowCoordination({
     initialHeroOfficerBundle,
     staffApplications,
     setStaffApplications,
-    cityQueueStatus: usesCityQueue || (isBackendCityOfficer && staffRouteId === 'application_review')
+    cityQueueStatus: trackCityQueue || (isBackendCityOfficer && staffRouteId === 'application_review')
       ? (cityQueueLoad?.officerId === staffUser.id ? cityQueueLoad.status : 'loading')
       : null,
     cityReviewStatus: isBackendCityOfficer && staffRouteId === 'application_review'

@@ -27,11 +27,19 @@ import {
   mergeSavedSchoolSupplementRequests,
   mergeSchoolReviewStudentApplication,
 } from './domainPortal.schoolSupplementSync';
+import { asyncHandler } from '../../shared/http/asyncHandler';
+import { dbManager } from '../../shared/database/prismaClient';
+import { logger } from '../../shared/logging/logger';
+import { readOfficialForwardings } from './domainPortal.officialForwarding';
 
-function authorizeCityQueueRequest(req: Request, res: Response): boolean {
+function staffSession(req: Request) {
   const header = req.headers.authorization;
   const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : undefined;
-  const session = token ? portalState.sessions.get(token) : undefined;
+  return token ? portalState.sessions.get(token) : undefined;
+}
+
+function authorizeCityQueueRequest(req: Request, res: Response): boolean {
+  const session = staffSession(req);
   if (!session?.authenticated || session.user.role !== 'CITY_OFFICER') {
     res.status(session?.authenticated ? 403 : 401).json({
       success: false,
@@ -67,9 +75,22 @@ function projectCityQueueRow(row: (typeof portalState.individualStaffRecords)[nu
 }
 
 export function registerIndividualReviewPortalRoutes(router: Router): void {
-  router.get('/individual/applications', (req: Request, res: Response): void => {
+  router.get('/individual/applications', asyncHandler(async (req: Request, res: Response) => {
     const cityQueue = req.query.view === 'city-queue';
     if (cityQueue && !authorizeCityQueueRequest(req, res)) return;
+    const session = staffSession(req);
+    let lookup: Awaited<ReturnType<typeof readOfficialForwardings>> | undefined;
+    let unavailable = false;
+    if (session?.authenticated && ['CITY_OFFICER', 'CITY_MANAGER'].includes(session.user.role)) {
+      res.set('Cache-Control', 'private, no-store');
+      try {
+        lookup = await readOfficialForwardings(await dbManager.getClient());
+      } catch {
+        unavailable = true;
+        logger.warn('Could not verify official school forwarding batches for the city queue');
+      }
+    }
+
     ensureAllSubmittedApplicationsHaveStaffRecords();
     const enriched = portalState.individualStaffRecords
       .filter(
@@ -84,6 +105,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
         };
         return {
           ...row,
+          officialSchoolForwarding: unavailable ? null : lookup?.(record.applicationId, record.schoolReviewUnitId),
           schoolPreliminaryStatus: record.schoolPreliminaryStatus === 'school_not_submitted'
             ? 'pending_intake'
             : record.schoolPreliminaryStatus || 'pending_intake',
@@ -94,7 +116,7 @@ export function registerIndividualReviewPortalRoutes(router: Router): void {
       count: enriched.length,
       data: enriched,
     });
-  });
+  }));
 
   router.get('/individual/applications/:id', (req: Request, res: Response): void => {
     ensureAllSubmittedApplicationsHaveStaffRecords();
