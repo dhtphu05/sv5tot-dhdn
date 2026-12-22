@@ -23,10 +23,17 @@ export function schoolCode(text: string) {
   return schools.find(aliases => aliases.includes(name))?.[0];
 }
 
+// Students often enter "Lớp 23_STH3 - Khóa 2023" for the spreadsheet class "23STH3".
+function classCode(text: string) {
+  return fold(clean(text)).replace(/^lop[ :_-]+/, '')
+    .replace(/[ _,:–—-]+(?:khoa[ :]*k?\d{2,4}k?|k\d{2,4})(?: *[-–—] *\d{2,4})?$/, '')
+    .replace(/[ _-]/g, '').replace(/^k(?=\d{2}[a-z])/, '');
+}
+
 function identity(row: RecognitionRow) {
   const name = clean(row.fullName);
   return {
-    name, hint: fold(name), code: clean(row.studentCode), group: clean(row.className),
+    name, hint: fold(name), code: clean(row.studentCode), group: classCode(row.className), className: row.className,
     school: schoolCode(row.school),
   };
 }
@@ -40,14 +47,12 @@ export function matchCityRows(rows: RecognitionRow[], candidates: RecognitionCan
     const candidateIds = possible.map(c => c.id);
     if (!possible.length) return { candidateIds, reason: 'Không tìm thấy hồ sơ đã nộp phù hợp.' };
 
-    if (!code && (!name || !group || group === '22clc1' || !school)) {
-      return { candidateIds, reason: 'Cần kiểm tra họ tên, lớp và trường để chọn hồ sơ.' };
-    }
-    const exact = possible.filter(c => code ? c.code === code :
-      c.name === name && c.group === group && c.school === school);
+    // Without a school or MSSV a namesake must be chosen explicitly, even if the class looks closer.
+    const exact = possible.filter(c => code ? c.code === code : !school ||
+      (c.school === school && (possible.length === 1 || (group && group !== '22clc1' && c.group === group))));
     if (exact.length > 1) return { candidateIds, reason: 'Có nhiều hồ sơ trùng thông tin. Vui lòng chọn hồ sơ.' };
     const match = exact[0];
-    if (!match || (name && name !== match.name) || (group && group !== match.group) ||
+    if (!match || (code && ((name && name !== match.name) || (group && group !== match.group))) ||
         (row.school.trim() && (!school || school !== match.school))) {
       return { candidateIds, reason: 'Thông tin chưa khớp. Vui lòng kiểm tra và chọn đúng hồ sơ.' };
     }
@@ -57,6 +62,16 @@ export function matchCityRows(rows: RecognitionRow[], candidates: RecognitionCan
     }
     if (selected.has(match.id)) return { candidateIds: [], reason: 'Trùng hồ sơ đã chọn ở dòng trước.' };
     selected.add(match.id);
-    return { selectedId: match.id, candidateIds: [match.id] };
+    // Older clients precheck every selectedId. Only newer clients display these links and warnings.
+    const warnings = [];
+    if (!code && name !== match.name) warnings.push('Tên trong danh sách ghi khác dấu (' + row.fullName + ').');
+    if (!code && (!group || !match.group || group === '22clc1' || match.group === '22clc1')) {
+      warnings.push('Chưa xác minh được lớp. Kiểm tra đúng sinh viên trước khi chọn.');
+    } else if (!code && group !== match.group) {
+      warnings.push('Khác lớp. Danh sách ghi ' + row.className + ', hồ sơ ghi ' + match.className + '.');
+    }
+    return warnings.length
+      ? { suggestedId: match.id, candidateIds: [match.id], warning: warnings.join(' ') }
+      : { selectedId: match.id, candidateIds: [match.id] };
   });
 }

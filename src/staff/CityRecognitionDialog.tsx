@@ -8,7 +8,7 @@ import { BackendApiError } from '../shared/api/httpClient';
 import { CityRecognitionInput } from './CityRecognitionInput';
 import { recognitionApi, recognitionRows, searchCandidates, type DecisionAction } from './cityRecognition';
 
-type Decision = { action: DecisionAction; candidates: RecognitionCandidate[] };
+type Decision = { action: DecisionAction; candidates: (RecognitionCandidate & { warning?: string })[] };
 type Row = ReturnType<typeof recognitionRows>[number];
 
 const stateLabel = {
@@ -67,6 +67,7 @@ function PickStudent({ source, preview, index, onPick }: {
 export function RecognitionDecision({ candidates, action }: Decision) {
   const single = candidates[0];
   const waiting = candidates.filter(c => c.state === 'waiting').length;
+  const warnings = candidates.filter(c => c.warning);
   return (
     <div className="space-y-3">
       {action === 'undo' ? (
@@ -80,6 +81,14 @@ export function RecognitionDecision({ candidates, action }: Decision) {
           {waiting > 0 && <p>{waiting} hồ sơ sẽ chờ trường chuyển chính thức rồi tự động xét đạt nếu đủ điều kiện.</p>}
           <p>Sinh viên sẽ thấy kết quả sau khi Hội đồng công bố.</p>
         </>
+      )}
+      {warnings.length > 0 && (action === 'confirm' || action === 'conflict') && (
+        <div className="rounded-lg bg-amber-50 p-3 text-amber-950 space-y-1">
+          <p className="font-semibold">Kiểm tra thông tin của {warnings.length} hồ sơ trước khi xác nhận</p>
+          {warnings.map(c => <p key={c.applicationId} className="break-words">
+            <strong>{c.fullName} · {c.studentCode || c.applicationId}</strong> · {c.warning}
+          </p>)}
+        </div>
       )}
       <ul className="rounded-lg border border-[#DCE7EE] divide-y divide-[#DCE7EE]">
         {candidates.map(c => (
@@ -104,6 +113,20 @@ export function RecognitionDecision({ candidates, action }: Decision) {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+export function RecognitionSelection({ selected, total, onChange }: {
+  selected: number; total: number; onChange: (all: boolean) => void;
+}) {
+  return (
+    <div className="flex items-center gap-2 flex-wrap">
+      <span role="status" className="font-semibold text-[#0F2335]">Đã chọn {selected}/{total} hồ sơ có thể xử lý</span>
+      <div className="flex items-center gap-1">
+        <Button size="sm" disabled={selected === total} className="enabled:text-[#0D78AE]" onClick={() => onChange(true)}>Chọn tất cả</Button>
+        <Button size="sm" variant="quiet" disabled={!selected} onClick={() => onChange(false)}>Bỏ chọn tất cả</Button>
+      </div>
     </div>
   );
 }
@@ -135,9 +158,11 @@ function ReviewRow({ row, disabled, checked, reason, onToggle, onSearch, onDecid
         <div className="space-y-1">
           <p className={`font-semibold ${conflict || duplicate || result?.status === 'error' ? 'text-amber-800' : 'text-[#0F2335]'}`}>
             {result ? ({ recognized: 'Đã ghi nhận Đạt', skipped: 'Đã bỏ qua', error: 'Chưa lưu được', waiting: 'Đã lưu chờ', cancelled: 'Đã hủy chờ', undone: 'Đã hoàn tác' })[result.status]
-              : duplicate ? 'Trùng hồ sơ' : !c ? 'Chưa ghép' : c.pending && c.state === 'waiting' ? 'Đã lưu chờ' : stateLabel[c.state]}
+              : duplicate ? 'Trùng hồ sơ' : !c ? row.manual ? 'Cần chọn hồ sơ' : 'Tạm bỏ qua'
+              : c.pending && (c.state === 'waiting' || (source && c.state === 'ready')) ? 'Đã lưu chờ' : stateLabel[c.state]}
           </p>
           {notice && <p className="text-xs text-[#526B7C] break-words">{notice}</p>}
+          {c?.warning && !result && <p className="text-xs font-semibold text-amber-800 break-words">{c.warning}</p>}
           {conflict && c && <Button size="sm" disabled={disabled}
             onClick={() => onDecide({ action: 'conflict', candidates: [c] })}>Xem và xác nhận</Button>}
           {c?.canUndo && !result && <Button size="sm" disabled={disabled}
@@ -168,7 +193,7 @@ export default function CityRecognitionDialog({ onClose }: { onClose: (refresh: 
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
-  const [filter, setFilter] = useState<'all' | 'manual' | 'conflict'>('all');
+  const [filter, setFilter] = useState<'all' | 'manual' | 'conflict' | 'ignored'>('all');
 
   useEffect(() => {
     const element = dialog.current!;
@@ -181,9 +206,14 @@ export default function CityRecognitionDialog({ onClose }: { onClose: (refresh: 
   ) : [];
   const eligible = list.filter(row => row.bulk);
   const selected = eligible.filter(row => !unchecked.includes(row.index)).map(row => row.candidate!);
-  const manual = list.filter(row => !row.candidate || row.duplicate);
-  const conflicts = list.filter(row => row.conflict);
-  const shown = filter === 'manual' ? manual : filter === 'conflict' ? conflicts : list;
+  const groups = {
+    all: list,
+    manual: list.filter(row => row.manual),
+    conflict: list.filter(row => row.conflict),
+    ignored: list.filter(row => row.ignored),
+  };
+  const labels = { all: 'Tất cả', manual: 'Cần chọn hồ sơ', conflict: 'Cần xác nhận lại', ignored: 'Tạm bỏ qua' };
+  const shown = groups[filter];
   const back = () => {
     setError('');
     if (picker !== null) setPicker(null);
@@ -209,7 +239,7 @@ export default function CityRecognitionDialog({ onClose }: { onClose: (refresh: 
       setSources(rows);
       setPreview(data);
       setPicks({});
-      setUnchecked([]);
+      setUnchecked(data.matches.flatMap((match, index) => match.warning ? [index] : []));
       setResults([]);
       setFilter('all');
     });
@@ -305,16 +335,16 @@ export default function CityRecognitionDialog({ onClose }: { onClose: (refresh: 
               {!list.length ? <p>{savedView === 'undo' ? 'Chưa có kết quả do bạn xác nhận đủ điều kiện hoàn tác.' : 'Chưa có hồ sơ đã lưu chờ.'}</p> : (
                 <>
                   {savedView === 'waiting' && <div className="flex flex-wrap gap-2">
-                    {(['all', 'manual', 'conflict'] as const).filter(key => sources || key !== 'manual').map(key => (
+                    {(['all', 'manual', 'conflict', 'ignored'] as const).filter(key => sources || key === 'all' || key === 'conflict').map(key => (
                       <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}
                         className="px-3 py-1.5 rounded-lg font-semibold bg-[#EEF4F8] aria-pressed:bg-[#0D78AE] aria-pressed:text-white">
-                        {key === 'all' ? 'Tất cả ' + list.length : key === 'manual' ? 'Cần chọn hồ sơ ' + manual.length : 'Cần xác nhận lại ' + conflicts.length}
+                        {labels[key]} {groups[key].length}
                       </button>
                     ))}
                   </div>}
                   <p className="text-[#526B7C]">{savedView === 'undo'
                     ? 'Bạn có thể hoàn tác kết quả mình đã xác nhận nếu Hội đồng chưa công bố và hồ sơ chưa thay đổi.'
-                    : 'Chỉ hồ sơ đã chuyển chính thức được xét đạt ngay. Hồ sơ đang chờ sẽ tự động xét khi trường chuyển, nếu đủ điều kiện.'}</p>
+                    : 'Sau khi bạn bấm Xác nhận Đạt, hồ sơ đã chuyển được xét ngay. Hồ sơ còn lại được lưu chờ và tự động xét đạt khi trường chuyển chính thức nếu đủ điều kiện.'}</p>
                   {!shown.length ? <p>Không có hồ sơ trong nhóm này.</p> : (
                     <div className="border rounded-xl border-[#DCE7EE]">
                       <div className="hidden sm:flex gap-3 bg-[#F3F8FB] p-3 rounded-t-xl font-semibold text-[#526B7C]">
@@ -326,7 +356,7 @@ export default function CityRecognitionDialog({ onClose }: { onClose: (refresh: 
                       </div>
                       <ul className="divide-y divide-[#DCE7EE]">
                         {shown.map(row => <ReviewRow key={row.index} row={row} disabled={busy}
-                          reason={preview.matches[row.index]?.reason} checked={!unchecked.includes(row.index)}
+                          reason={picks[row.index] === '' ? 'Bạn đã bỏ qua dòng này.' : preview.matches[row.index]?.reason} checked={!unchecked.includes(row.index)}
                           onToggle={() => setUnchecked(prev => prev.includes(row.index) ? prev.filter(i => i !== row.index) : [...prev, row.index])}
                           onSearch={() => setPicker(row.index)} onDecide={next => { setReason(''); setDecision(next); }} />)}
                       </ul>
@@ -348,17 +378,17 @@ export default function CityRecognitionDialog({ onClose }: { onClose: (refresh: 
                   ? 'Xác nhận Đạt và kết thúc yêu cầu bổ sung' : 'Xác nhận Đạt'}
               </Button>
             ) : picker !== null ? <Button size="sm" onClick={() => pick('')}>Bỏ qua dòng này</Button> : (
-              <div className="flex items-center flex-wrap gap-2">
-                {!!eligible.length && <Button size="sm" variant="quiet" onClick={() =>
-                  setUnchecked(selected.length ? eligible.map(r => r.index) : [])}>
-                  {selected.length ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
-                </Button>}
+              <>
+                {(sources || !!eligible.length) && <div className="max-md:order-first max-md:w-full">
+                  <RecognitionSelection selected={selected.length} total={eligible.length}
+                    onChange={all => setUnchecked(all ? [] : eligible.map(r => r.index))} />
+                </div>}
                 {!!selected.length && <Button size="sm" variant="primary" className="enabled:bg-[#0D78AE]" iconLeading={<Check size={15} />}
                   onClick={() => setDecision({ action: 'confirm', candidates: selected })}>
                   Kiểm tra {selected.length} hồ sơ đã chọn
                 </Button>}
                 {!selected.length && <Button size="sm" onClick={() => onClose(changed)}>Đóng</Button>}
-              </div>
+              </>
             )}
           </footer>
         )}
