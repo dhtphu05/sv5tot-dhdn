@@ -1,7 +1,7 @@
 {
   "baselineName": "5TOT_DANANG_GOLDEN_FRONTEND_S487A_R3",
   "version": "2.0.0",
-  "createdAt": "2026-12-22T14:21:47.337Z",
+  "createdAt": "2026-12-22T15:01:30.804Z",
   "totalProtectedFiles": 566,
   "files": [
     {
@@ -26,8 +26,8 @@
     },
     {
       "path": "packages/contracts/src/cityRecognition.d.ts",
-      "sizeBytes": 822,
-      "sha256": "38867c6cacea026ecd0beb108cbfd0619f5061bddc29adc86e11dccd537d0c04"
+      "sizeBytes": 862,
+      "sha256": "a38b25796da741628a8e3296b344065017ebff1cba0f4cdbcbf34fc8d70d890e"
     },
     {
       "path": "packages/contracts/src/collectiveThresholds.ts",
@@ -1751,8 +1751,8 @@
     },
     {
       "path": "src/staff/CityRecognitionDialog.tsx",
-      "sizeBytes": 21549,
-      "sha256": "9aefacc2729c77521b12f29a626247732fd583bd5c84d32725ecc5ed05a80c1a"
+      "sizeBytes": 23245,
+      "sha256": "4f5cf1302ec9f7f78b69a2f54911fb317148208f338baee2adea4dc2a764a33f"
     },
     {
       "path": "src/staff/CityRecognitionInput.tsx",
@@ -1811,8 +1811,8 @@
     },
     {
       "path": "src/staff/cityRecognition.ts",
-      "sizeBytes": 3552,
-      "sha256": "7d228c2c9caa9013688b733def6c932017d0eb00fa986aa5a9d950e9759280bc"
+      "sizeBytes": 3927,
+      "sha256": "139777032badacf1688267cb223a0fa6737e444fd8a03022b4722c505f0e5c9d"
     },
     {
       "path": "src/staff/cityRecognitionSheet.ts",
@@ -2466,8 +2466,8 @@
     },
     {
       "path": "src/test/cityRecognitionUi.test.ts",
-      "sizeBytes": 10171,
-      "sha256": "1dcdfd8ca204bc87be80d0fecb6dcb30d8112672c3e18424353fee7bde7c146d"
+      "sizeBytes": 12805,
+      "sha256": "be33e275d23ccbcd8e669d5bb5c6bb2be411fbb3d373bd343b9a82ab54942c6c"
     },
     {
       "path": "src/test/collectiveCommitteeIntegration.test.ts",

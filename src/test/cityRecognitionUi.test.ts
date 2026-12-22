@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { RecognitionCandidate, RecognitionPreview } from '@5tot/contracts/cityRecognition';
 import { recognitionApi, recognitionRows, searchCandidates } from '../staff/cityRecognition';
-import { RecognitionDecision } from '../staff/CityRecognitionDialog';
+import { RecognitionDecision, RecognitionSelection } from '../staff/CityRecognitionDialog';
 import { INITIAL_STAFF_APPLICATIONS, STAFF_DEMO_USERS } from '../staff/fixtures/staffDataset';
 import { buildIndividualApplicationTableColumns } from '../widgets/staff-backoffice/staffTableColumns';
 import { resetExecutionModeOverride, setExecutionMode } from '../shared/config/executionMode';
@@ -68,16 +68,60 @@ test('chỉ cán bộ ĐHĐN trên cổng thật thấy đối chiếu cạnh Xu
 
 test('preselect only eligible unique matches; never infer from suggested or absent names', () => {
   const list = recognitionRows(preview, rows, {}, []);
-  assert.deepEqual(list.filter(item => item.bulk).map(item => item.candidate?.applicationId), ['a', 'b', 'h']);
+  assert.deepEqual(list.filter(item => item.bulk).map(item => item.candidate?.applicationId), ['a', 'b']);
   assert.equal(list[8].candidate, undefined);
   assert.equal(list[9].candidate, undefined);
   assert.equal(list[2].conflict, true);
   assert.equal(list[6].bulk, false);
+  assert.equal(list[7].bulk, false);
+  assert.deepEqual(list.filter(item => item.manual).map(item => item.index), [8]);
+  assert.deepEqual(list.filter(item => item.ignored).map(item => item.index), [9]);
+});
+
+test('keeps select all and deselect all visible with an eligible count in every selection state', () => {
+  for (const [selected, total] of [[0, 0], [0, 2], [1, 2], [2, 2], [165, 172]]) {
+    const html = renderToStaticMarkup(createElement(RecognitionSelection, { selected, total, onChange: () => {} }));
+    const buttons = html.match(/<button\b[^>]*>.*?<\/button>/g) || [];
+    assert.equal(buttons.length, 2);
+    assert.match(buttons[0], />Chọn tất cả</);
+    assert.match(buttons[1], />Bỏ chọn tất cả</);
+    assert.equal(buttons[0].includes('disabled=""'), selected === total);
+    assert.equal(buttons[1].includes('disabled=""'), selected === 0);
+    assert.ok(html.includes('Đã chọn ' + selected + '/' + total));
+  }
+});
+
+test('groups missing and repeated rows apart from ambiguous rows and respects explicit skips', () => {
+  const input = { ...preview, matches: [...preview.matches, { candidateIds: [], reason: 'Trùng dòng' }] };
+  const list = recognitionRows(input, [...rows, row], { 8: '' }, []);
+  assert.deepEqual(list.filter(item => item.ignored).map(item => item.index), [8, 9, 10]);
+  assert.equal(list.filter(item => item.manual).length, 0);
+  const fixed = recognitionRows(input, [...rows, row], { 0: '', 9: 'a' }, []);
+  assert.ok(fixed[9].bulk && !fixed[9].ignored);
+  assert.deepEqual(fixed.filter(item => item.manual).map(item => item.index), [8]);
+});
+
+test('highlights auto-linked warning names before confirmation, clearing the warning after manual selection', () => {
+  const warning = 'Lớp khác danh sách.';
+  const input = { ...preview, matches: [{ suggestedId: 'b', candidateIds: ['b'], warning }] };
+  const [linked] = recognitionRows(input, [row], {}, []);
+  assert.ok(linked.bulk && !linked.manual && !linked.ignored);
+  assert.equal(linked.candidate?.warning, warning);
+  const html = renderToStaticMarkup(createElement(RecognitionDecision, {
+    action: 'confirm', candidates: [candidate('a', 'ready'), linked.candidate!],
+  }));
+  assert.ok(html.includes(warning));
+  assert.ok(html.indexOf(warning) < html.indexOf('SV-a'));
+  assert.ok(html.indexOf('SV-b') < html.indexOf(warning));
+  const [repicked] = recognitionRows(input, [row], { 0: 'b' }, []);
+  assert.equal(repicked.candidate?.warning, undefined);
+  assert.equal(repicked.candidate?.applicationId, 'b');
 });
 
 test('manual match blocks both occurrences of duplicate, then allows a unique verified candidate', () => {
   const duplicate = recognitionRows(preview, rows, { 8: 'a' }, []);
   assert.ok(!duplicate[0].bulk && duplicate[0].duplicate && !duplicate[8].bulk && duplicate[8].duplicate);
+  assert.ok(duplicate[0].ignored && duplicate[8].ignored && !duplicate[8].manual);
   const resolved = recognitionRows(preview, rows, { 0: '', 8: 'a', 9: 'not-a-real-id' }, []);
   assert.ok(!resolved[0].bulk && resolved[8].bulk && !resolved[9].bulk);
   assert.equal(searchCandidates(preview.candidates, 'dang thi', ['b'])[0].applicationId, 'b');

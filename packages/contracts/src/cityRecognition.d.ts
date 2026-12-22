@@ -19,7 +19,7 @@ export type RecognitionCandidate = RecognitionRow & {
 export type RecognitionPreview = {
   season: string;
   candidates: RecognitionCandidate[];
-  matches: Array<{ selectedId?: string; candidateIds: string[]; reason?: string }>;
+  matches: Array<{ selectedId?: string; suggestedId?: string; candidateIds: string[]; reason?: string; warning?: string }>;
 };
 
 export type RecognitionResult = {

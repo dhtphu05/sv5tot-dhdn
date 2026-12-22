@@ -25,18 +25,60 @@ test('accepts a unique student code including leading zeros but never overrides 
   assert.ok(conflict.reason);
 });
 
-test('names must preserve Vietnamese accents for automatic matches, while tolerating spacing and Unicode composition', () => {
+test('tolerates Vietnamese name spacing, Unicode composition and missing accents with a matching class', () => {
   const same = match({ fullName: ' NGUYỄN\n THỊ   HÀ '.normalize('NFD'), className: ' 24a ' });
   assert.equal(same.selectedId, 'app-a');
   assert.deepEqual(same.candidateIds, ['app-a']);
   const near = match({ fullName: 'Nguyen Thi Ha' });
   assert.equal(near.selectedId, undefined);
+  assert.equal(near.suggestedId, 'app-a');
+  assert.match(near.warning ?? '', /Nguyen Thi Ha/);
+  const different = match({ fullName: 'Nguyễn Thị Hạ', school: '' });
+  assert.equal(different.suggestedId, 'app-a');
+  assert.match(different.warning ?? '', /Nguyễn Thị Hạ/);
+  assert.equal(same.warning, undefined);
   assert.deepEqual(near.candidateIds, ['app-a']);
 });
 
-test('name, real class and known school are required without a student code', () => {
-  for (const partial of [{ fullName: '' }, { className: '' }, { school: '' }, { school: 'Đại học Đà Nẵng' },
-    { className: '22CLC1' }, { school: 'Trường Đại học Kinh tế, Huế' }]) {
+test('prefills all 172 unique name and class rows even when the Excel lacks both school and MSSV', () => {
+  const students = Array.from({ length: 172 }, (_, i) => ({
+    ...candidate, applicationId: 'app-' + i, studentCode: 's-' + i, fullName: 'Sinh viên ' + i,
+    className: '24A - Khóa 2024',
+  }));
+  const rows = students.map(({ fullName }) => ({ ...row, fullName, school: '' }));
+  const matches = matchCityRows(rows, students);
+  assert.deepEqual(matches.map(m => m.selectedId), students.map(s => s.applicationId));
+  assert.ok(matches.every(m => !m.warning));
+});
+
+test('class and cohort formatting does not create a manual choice', () => {
+  for (const [sheet, stored] of [
+    ['24A', 'Lớp : 24A, Khóa: K24'], ['24A', '24A- Khoá 2024'], ['24A', '24A_Khoá 24'],
+    ['23_STH3', '23STH3 - K23'], ['49K15.2', '49K15.2 - Khóa 2023 - 2027'],
+    ['24A', '24A, K2024'], ['K23HTP1', '23HTP1'], ['48K09', '48K09 - Khóa 48K'],
+  ]) {
+    const result = match({ className: sheet, school: '' }, [{ ...candidate, className: stored }]);
+    assert.equal(result.selectedId, 'app-a', stored);
+    assert.equal(result.warning, undefined, stored);
+  }
+});
+
+test('only a unique candidate is prelinked, warning on unsupported or differing class', () => {
+  for (const className of ['', '22CLC1', '24B']) {
+    const result = match({ className, school: '' });
+    assert.equal(result.selectedId, undefined);
+    assert.equal(result.suggestedId, 'app-a');
+    assert.match(result.warning ?? '', /lớp/i);
+  }
+  const two = match({ school: '' }, [candidate, { ...other, className: '25A' }]);
+  assert.equal(two.selectedId, undefined);
+  assert.deepEqual(two.candidateIds, ['app-a', 'app-b']);
+  assert.ok(match({ className: '49K15.2' }, [{ ...candidate, className: '49K152' }]).warning);
+});
+
+test('missing identity or an explicit school contradiction never selects a student', () => {
+  for (const partial of [{ fullName: '' }, { school: 'Đại học Đà Nẵng' },
+    { school: 'Trường Đại học Kinh tế, Huế' }]) {
     const result = match(partial, [{ ...candidate, ...partial }]);
     assert.equal(result.selectedId, undefined);
     assert.ok(result.reason);

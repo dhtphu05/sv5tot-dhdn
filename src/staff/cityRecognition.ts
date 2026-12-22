@@ -44,7 +44,7 @@ export function recognitionRows(
   const byId = new Map(preview.candidates.map(c => [c.applicationId, c]));
   const byResult = new Map(results.map(r => [r.applicationId, r]));
   const ids = sources
-    ? sources.map((_, i) => picks[i] ?? preview.matches[i]?.selectedId)
+    ? sources.map((_, i) => picks[i] ?? preview.matches[i]?.selectedId ?? preview.matches[i]?.suggestedId)
     : preview.candidates.map(c => c.applicationId);
   const seen = new Set<string>();
   const duplicates = new Set<string>();
@@ -53,14 +53,20 @@ export function recognitionRows(
     if (id) seen.add(id);
   }
   return ids.map((id, index) => {
-    const candidate = byId.get(id);
+    const linked = byId.get(id);
+    const candidate = linked && {
+      ...linked, warning: picks[index] === undefined ? preview.matches[index]?.warning : undefined,
+    };
     const duplicate = duplicates.has(id);
+    const manual = !candidate && picks[index] !== '' && !!preview.matches[index]?.candidateIds.length;
     const result = byResult.get(id);
     const available = !!candidate?.token && !candidate.canUndo && !duplicate && !result;
     return {
-      index, source: sources?.[index], candidate, duplicate, result,
+      index, source: sources?.[index], candidate, duplicate, result, manual,
+      ignored: duplicate || (!candidate && !manual),
       conflict: available && candidate.state === 'conflict',
-      bulk: available && (candidate.state === 'ready' || (candidate.state === 'waiting' && !candidate.pending)),
+      bulk: available && (candidate.state === 'ready' ? !sources || !candidate.pending
+        : candidate.state === 'waiting' && !candidate.pending),
     };
   });
 }

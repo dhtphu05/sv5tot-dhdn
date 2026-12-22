@@ -90,7 +90,8 @@ it('requires a signed UDN officer session, validates lists, checks fresh state a
   const post = (action: string, data: object, session = bearer) => fetch(base + 'city-recognition/' + action, {
     method: 'POST', headers: { authorization: 'Bearer ' + session, 'content-type': 'application/json' }, body: JSON.stringify(data),
   });
-  const rows = [row];
+  // A sheet containing only name and class uses the same persisted forwarding flow.
+  const rows = [{ ...row, studentCode: '', school: '' }];
   assert.equal((await post('preview', { rows }, 'staff-off-nam')).status, 401);
   for (const role of ['SCHOOL_OFFICER', 'CITY_COMMITTEE', 'STUDENT'] as const) {
     assert.equal((await post('preview', { rows }, token(role))).status, 403);
