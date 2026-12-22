@@ -14,6 +14,7 @@ import type {
 import { dbManager } from '../../shared/database/prismaClient';
 import { getEnvironment } from '../../config/environment';
 import { ApiError } from '../../shared/errors/apiError';
+import { resumeCityRecognitions } from '../domainPortal/cityRecognition.service';
 import { confirmedAfterReturn } from '../domainPortal/domainPortal.individual.sync';
 import { isWaiting, requestAliases } from '../domainPortal/domainPortal.supplementTarget';
 import { mergeSavedSchoolSupplementRequests } from '../domainPortal/domainPortal.schoolSupplementSync';
@@ -387,6 +388,7 @@ export class PrismaSchoolForwardingBatchRepository implements ISchoolForwardingB
         }
       }
       savePortalStateToDisk();
+      void resumeCityRecognitions();
     }
 
     return resultDto;

@@ -1,8 +1,8 @@
 {
   "baselineName": "5TOT_DANANG_GOLDEN_FRONTEND_S487A_R3",
   "version": "2.0.0",
-  "createdAt": "2026-12-22T13:56:24.833Z",
-  "totalProtectedFiles": 557,
+  "createdAt": "2026-12-22T14:21:47.337Z",
+  "totalProtectedFiles": 566,
   "files": [
     {
       "path": "index.html",
@@ -11,8 +11,8 @@
     },
     {
       "path": "package.json",
-      "sizeBytes": 1783,
-      "sha256": "7cd667d381dac9e9bf1e1faf39715fe1af844525b81fc31a8bf5a441faf9bf95"
+      "sizeBytes": 1817,
+      "sha256": "7e941cf8323daaa11c0beb96e739e9fd6f346eda89fae4343c1d89236517fca3"
     },
     {
       "path": "packages/contracts/package.json",
@@ -23,6 +23,11 @@
       "path": "packages/contracts/src/apiEnvelope.ts",
       "sizeBytes": 1637,
       "sha256": "1b0ad5c6f0a93cac213923ec7224c0d8b0a367f38a31d8b8d9e7a5a9b9f0d86a"
+    },
+    {
+      "path": "packages/contracts/src/cityRecognition.d.ts",
+      "sizeBytes": 822,
+      "sha256": "38867c6cacea026ecd0beb108cbfd0619f5061bddc29adc86e11dccd537d0c04"
     },
     {
       "path": "packages/contracts/src/collectiveThresholds.ts",
@@ -436,8 +441,8 @@
     },
     {
       "path": "src/App.tsx",
-      "sizeBytes": 66386,
-      "sha256": "65a355c91aedb4d45abd1def598eceb3f165cc2ca377c33e69a1ce7a602c92e5"
+      "sizeBytes": 65251,
+      "sha256": "46aea7b26da18701d98d66d77ce1143c67ab3504ae22b27972b5c254ce2cc8a2"
     },
     {
       "path": "src/app/routing/initialSessionResolver.ts",
@@ -861,8 +866,8 @@
     },
     {
       "path": "src/components/notifications/notificationResolver.ts",
-      "sizeBytes": 23183,
-      "sha256": "cf46a7a985d671fc7223b6b6e04c04d72f06bf68f06bd5a8c8082648af6216f7"
+      "sizeBytes": 24507,
+      "sha256": "4b0313d1c596939e54b69704a40ca174b758cf3714d52eccd9ddc254d0a8e961"
     },
     {
       "path": "src/components/notifications/notificationTypes.ts",
@@ -1326,8 +1331,8 @@
     },
     {
       "path": "src/entities/committee/committeeWorkflowMutators.ts",
-      "sizeBytes": 15214,
-      "sha256": "5b9c34f4775f16917578e939d771338d13ac94d422e1dba95658f533e3cf8b99"
+      "sizeBytes": 15421,
+      "sha256": "f17e999a168e61bfffc1f1c26cf30d0f6b351e6524489870e08e1e606be6e53a"
     },
     {
       "path": "src/entities/review/officerReviewMutators.ts",
@@ -1341,13 +1346,13 @@
     },
     {
       "path": "src/entities/services/backendAdapter.ts",
-      "sizeBytes": 27452,
-      "sha256": "3594094c6cdd8f4d61720d4e971d4dd7849adacd2ee5f62ca018f2b5956b1eb5"
+      "sizeBytes": 27474,
+      "sha256": "744317910bf8ea90fcaf633f94a9bb812264252fc56a8cf653567c87c27d0225"
     },
     {
       "path": "src/entities/services/contracts.ts",
-      "sizeBytes": 13689,
-      "sha256": "748b48ab4309b25208d2c25cd0c5574ec58bbff3e87db94253be36e3bcd424a0"
+      "sizeBytes": 13698,
+      "sha256": "a19b431d7034ceb39ea5f709b0527f59c3dbe3a8ccc7ea062e18e4d1a97c441e"
     },
     {
       "path": "src/entities/services/demoAdapter.ts",
@@ -1571,8 +1576,8 @@
     },
     {
       "path": "src/features/staff-workflow/useStaffWorkflowCoordination.ts",
-      "sizeBytes": 67140,
-      "sha256": "09a49c73e8a068cceb4889dff3f2c16402184f561a6a69cb8bef5c4b2161fda5"
+      "sizeBytes": 66356,
+      "sha256": "efdb5bb41c9074e81335ca51b2e3007dcd3c124e4530c1bd7449c39e1cd48793"
     },
     {
       "path": "src/features/student-application/useStudentDeclarationAndEvidenceModals.ts",
@@ -1666,8 +1671,8 @@
     },
     {
       "path": "src/pages/staff-portal/StaffPortalPage.tsx",
-      "sizeBytes": 28941,
-      "sha256": "95340284c2e02e04543339bb39602c39ad8388b6ab660577ed52860e8c865aa5"
+      "sizeBytes": 29045,
+      "sha256": "6a1e485d8422e3b52b16daa95f848918818c8b65af2e8007af62129e064f7dea"
     },
     {
       "path": "src/pages/student-portal/StudentPortalPage.tsx",
@@ -1745,6 +1750,16 @@
       "sha256": "cc2ec4fb30010a8cd26c391d6d5fa26eb54a4911a25928dadf38e9189e28def8"
     },
     {
+      "path": "src/staff/CityRecognitionDialog.tsx",
+      "sizeBytes": 21549,
+      "sha256": "9aefacc2729c77521b12f29a626247732fd583bd5c84d32725ecc5ed05a80c1a"
+    },
+    {
+      "path": "src/staff/CityRecognitionInput.tsx",
+      "sizeBytes": 7053,
+      "sha256": "8c898f06f5cdc9ceda947dad6b7378a959a6ebd279b2eca4be64d642909780b3"
+    },
+    {
       "path": "src/staff/adminSelectors.ts",
       "sizeBytes": 38997,
       "sha256": "291a311d5cddd1deaae802dba5c42785234619242ebfb914fb83ee7d157fe4f1"
@@ -1795,6 +1810,21 @@
       "sha256": "9840419e39a95f2e62a5538776b6cf672071d169fedc95538b18cf00f65b6dc6"
     },
     {
+      "path": "src/staff/cityRecognition.ts",
+      "sizeBytes": 3552,
+      "sha256": "7d228c2c9caa9013688b733def6c932017d0eb00fa986aa5a9d950e9759280bc"
+    },
+    {
+      "path": "src/staff/cityRecognitionSheet.ts",
+      "sizeBytes": 4777,
+      "sha256": "62fd340693b5bd02ae91e7f6a22c56f863525421f781acb6c9b58db1190b9bd5"
+    },
+    {
+      "path": "src/staff/cityRecognitionTemplate.ts",
+      "sizeBytes": 4839,
+      "sha256": "67e247903541d4898f62a2caff9c687e7ac90e93d52c15ab820960ed4ae12c98"
+    },
+    {
       "path": "src/staff/collective/collectiveDecisionOperations.ts",
       "sizeBytes": 12721,
       "sha256": "6d389fc99db0c15f8d12be3019bbf9bc56326abb9d8b7839101f7199de23e685"
@@ -1841,8 +1871,8 @@
     },
     {
       "path": "src/staff/committeeTypes.ts",
-      "sizeBytes": 4856,
-      "sha256": "9afd6a4dedd8745add56b70e245d859d3ef5d9d3ba2eb3d98c4e6dc72419aff7"
+      "sizeBytes": 5003,
+      "sha256": "86954ecca1b9785b6dfdc5545173a521f5cd35cd7efd0a6a36ad77ecb46c8414"
     },
     {
       "path": "src/staff/components/admin/AdminApplicationHotfixPanel.tsx",
@@ -2021,8 +2051,8 @@
     },
     {
       "path": "src/staff/components/committee/CommitteeViews.tsx",
-      "sizeBytes": 24030,
-      "sha256": "0ae364d458ff2c3006776176a59c2fa625c6b3ba8c8332b804b6aef65c39c87c"
+      "sizeBytes": 24812,
+      "sha256": "9237e1f728ac509892690805ba32ac2582e12bc66d2cd1ec6dbadbbd0c0b5be3"
     },
     {
       "path": "src/staff/components/committee/DecisionDialog.tsx",
@@ -2031,8 +2061,8 @@
     },
     {
       "path": "src/staff/components/committee/PublicationDialog.tsx",
-      "sizeBytes": 7863,
-      "sha256": "6f31e84ca83502c325f8f52c932915bab09afbd63d01c14bb407bc14b1caa9f1"
+      "sizeBytes": 8245,
+      "sha256": "1d1da5eab312d2c10ed844b8b6ce785f31007472888292d07f8afadb368cdb5c"
     },
     {
       "path": "src/staff/components/committee/collective/CollectiveCommitteeCriterionDetail.tsx",
@@ -2076,8 +2106,8 @@
     },
     {
       "path": "src/staff/components/committee/views/CommitteeResultsView.tsx",
-      "sizeBytes": 24654,
-      "sha256": "320bd335b9a61c75fd679f33195c999e877779245e1568e76644c7463f1204eb"
+      "sizeBytes": 24918,
+      "sha256": "ad314ec65cc52bb13c717ecb6a7e6199a7768dc3f26047386d9f2aa0f727aad0"
     },
     {
       "path": "src/staff/components/review/CollectiveOfficerReviewWorkspace.tsx",
@@ -2116,8 +2146,8 @@
     },
     {
       "path": "src/staff/components/review/OfficerReviewWorkspace.tsx",
-      "sizeBytes": 45770,
-      "sha256": "b5ab2a1612bd37ced050d40338592e5c4dd9a23a4949eac5c4c288af433807b5"
+      "sizeBytes": 45884,
+      "sha256": "52700740c6f9b88b36438f3670cc41495b75c30cb20895392fcc4a4e7d541579"
     },
     {
       "path": "src/staff/components/review/ReviewApplicationHeader.tsx",
@@ -2236,8 +2266,8 @@
     },
     {
       "path": "src/staff/components/views/StaffBackofficeViews.tsx",
-      "sizeBytes": 22634,
-      "sha256": "6df97c7ca917209458228747cedff0813c040ea8befdf9adec49e741f666e418"
+      "sizeBytes": 22780,
+      "sha256": "4b0de03e8d49a0faad6f3d3a5af68b096368cb421b0460844825facf2df70ab9"
     },
     {
       "path": "src/staff/criteriaProgress.ts",
@@ -2256,8 +2286,8 @@
     },
     {
       "path": "src/staff/export/exportGenerators.ts",
-      "sizeBytes": 17509,
-      "sha256": "f5c63374b54795fd994ed45299f7902f9011bee03835326107a12876b6bdfa4f"
+      "sizeBytes": 17516,
+      "sha256": "6c95643c3764308d666fc0fe1550e2ce6638d13135ef4d67a90c83c5946a4372"
     },
     {
       "path": "src/staff/export/exportTypes.ts",
@@ -2425,6 +2455,21 @@
       "sha256": "071632b70b34a81c56db1651f1b2cf7407b3ec7bd63882564baa82e3c9ff99dc"
     },
     {
+      "path": "src/test/cityPublication.test.ts",
+      "sizeBytes": 3815,
+      "sha256": "ce4561da987281553792a20e883eed5809cb94fd680f97379740e2a37ffbcbe9"
+    },
+    {
+      "path": "src/test/cityRecognitionInput.test.ts",
+      "sizeBytes": 7802,
+      "sha256": "f8d94bc4a01a01e4d2a644b8e8e2686593cb8860ce29d5d08491632cfc3caba3"
+    },
+    {
+      "path": "src/test/cityRecognitionUi.test.ts",
+      "sizeBytes": 10171,
+      "sha256": "1dcdfd8ca204bc87be80d0fecb6dcb30d8112672c3e18424353fee7bde7c146d"
+    },
+    {
       "path": "src/test/collectiveCommitteeIntegration.test.ts",
       "sizeBytes": 10278,
       "sha256": "5c0b576500dd9ad70f27ccec2283661ed5ed47f511381c8b5a96d1a7d84fb035"
@@ -2446,8 +2491,8 @@
     },
     {
       "path": "src/test/dual-mode-backend.test.ts",
-      "sizeBytes": 41802,
-      "sha256": "6b2616411c989d32da3d7cbf12b23e718a8d800f8889f7fd00403e7e9fe87ab2"
+      "sizeBytes": 42378,
+      "sha256": "760bb29365631a44e798b0e965bd326b84ec29bbf68f67574050ca6bc7b77978"
     },
     {
       "path": "src/test/lean1DeclarationSimplification.test.ts",
@@ -2736,8 +2781,8 @@
     },
     {
       "path": "src/widgets/staff-backoffice/StaffQueueAndUtilityViews.tsx",
-      "sizeBytes": 34369,
-      "sha256": "0beef28fbb1d88f7ea62e5129d4f27eef872fa17fe58cf9e8d55fcf67fd733cb"
+      "sizeBytes": 35609,
+      "sha256": "d624578eb591e46bf5d151b1af9862d3fc5bf650816f22864d02d53131bf8530"
     },
     {
       "path": "src/widgets/staff-backoffice/StaffWhiteBirdReviewRoute.tsx",

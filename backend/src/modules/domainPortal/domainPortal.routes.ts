@@ -29,6 +29,7 @@ import { registerAuthPortalRoutes } from './domainPortal.auth.routes';
 import { registerIndividualStudentPortalRoutes } from './domainPortal.individual.student.routes';
 import { registerIndividualReviewPortalRoutes } from './domainPortal.individual.review.routes';
 import { registerCollectiveAndEvidencePortalRoutes } from './domainPortal.collective.routes';
+import { registerCityRecognitionRoutes } from './cityRecognition.routes';
 import { registerUnitProgressRoutes, type UnitProgressDependencies } from './domainPortal.unitProgress.routes';
 
 export {
@@ -56,9 +57,12 @@ export function createDomainPortalRouter(deps: DomainPortalRouterDeps): Router {
   registerAuthPortalRoutes(router, deps);
   const authenticate = createAuthMiddleware(deps.sessionService);
   registerIndividualStudentPortalRoutes(router, { ...deps, authenticate });
-  registerIndividualReviewPortalRoutes(router);
+  registerIndividualReviewPortalRoutes(router, createAuthMiddleware(deps.sessionService, {
+    requireSignedToken: true, validateSession: true,
+  }));
   registerCollectiveAndEvidencePortalRoutes(router, { ...deps, authenticate });
   registerUnitProgressRoutes(router, deps);
+  registerCityRecognitionRoutes(router, deps.sessionService);
 
   return router;
 }

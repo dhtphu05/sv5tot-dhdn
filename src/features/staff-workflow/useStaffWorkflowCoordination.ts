@@ -35,6 +35,7 @@ import {
 import {
   CommitteeCaseDetail,
   CommitteeDecisionOutcome,
+  PublicationBatch,
   CommitteeDemoScenarioId,
 } from '../../staff/committeeTypes';
 import {
@@ -47,8 +48,6 @@ import { isApplicationForwardedToCityScope } from '../../staff/committeeSelector
 import { SchoolForwardingRecommendation } from '../../staff/schoolReviewTypes';
 import { isApplicationInSchoolScope } from '../../staff/schoolSelectors';
 import {
-  getAllCollectiveApplications,
-  publishCollectiveResult,
   assignCityOfficer,
   hydrateCollectiveStore,
 } from '../../staff/collectiveStore';
@@ -297,7 +296,7 @@ export function useStaffWorkflowCoordination({
     applicationId: string;
     status: 'loading' | 'ready' | 'error';
   } | null>(null);
-  const [cityDetailAttempt, setCityDetailAttempt] = useState(0);
+  const [cityReviewAttempt, setCityReviewAttempt] = useState(0);
   const isBackendSchoolOfficer = isBackendMode() && staffUser.primaryRole === 'SCHOOL_OFFICER';
   const [schoolQueueStatus, setSchoolQueueStatus] = useState<SchoolLoadStatus>('loading');
   const [schoolDetailStatus, setSchoolDetailStatus] = useState<{
@@ -666,6 +665,7 @@ export function useStaffWorkflowCoordination({
     isBackendCityOfficer,
     usesCityQueue,
     trackCityQueue,
+    cityReviewAttempt,
     isBackendSchoolOfficer,
   ]);
 
@@ -727,7 +727,7 @@ export function useStaffWorkflowCoordination({
       });
 
     return () => { cancelled = true; };
-  }, [isActive, isBackendCityOfficer, staffRouteId, selectedStaffAppId, staffUser.id, cityDetailAttempt]);
+  }, [isActive, isBackendCityOfficer, staffRouteId, selectedStaffAppId, staffUser.id, cityReviewAttempt]);
 
   const canLoadSchoolDetail = schoolQueueStatus === 'ready' && staffApplications.some(
     (application) =>
@@ -1672,18 +1672,16 @@ export function useStaffWorkflowCoordination({
     );
   }, [staffUser]);
 
-  const handlePublishResults = useCallback(() => {
+  const handlePublishResults = useCallback(async (batch: PublicationBatch) => {
     if (isBackendMode()) {
-      resolveDomainServices()
-        .committeeDecision.publishIndividualResults({
-          decisionNumber: '108/QĐ-HSV-ĐHĐN',
-          actor: {
-            id: staffUser.id,
-            name: staffUser.fullName,
-            role: 'CITY_COMMITTEE',
-          },
-        })
-        .catch(() => {});
+      await resolveDomainServices().committeeDecision.publishIndividualResults({
+        ...batch,
+        actor: {
+          id: staffUser.id,
+          name: staffUser.fullName,
+          role: 'CITY_COMMITTEE',
+        },
+      });
     }
 
     const heroOutcome =
@@ -1691,34 +1689,12 @@ export function useStaffWorkflowCoordination({
     const { nextCases, nextApps } = applyPublishCommitteeResults(
       committeeCasesMap,
       staffApplications,
-      staffUser
+      staffUser,
+      batch
     );
     setCommitteeCasesMap(nextCases);
     setStaffApplications(nextApps);
     savePersistedStaffApplications(nextApps);
-
-    const allCol = getAllCollectiveApplications();
-    allCol.forEach((app) => {
-      if (app.status === 'finalized' || Boolean(app.committeeOutcome)) {
-        publishCollectiveResult(app.id, '86/QĐ-HSV-ĐHĐN', {
-          name: staffUser.fullName,
-          role: staffUser.roleLabel,
-        });
-        if (isBackendMode()) {
-          resolveDomainServices()
-            .committeeDecision.publishCollectiveResult({
-              applicationId: app.id,
-              decisionNumber: '86/QĐ-HSV-ĐHĐN',
-              actor: {
-                id: staffUser.id,
-                name: staffUser.fullName,
-                role: 'CITY_COMMITTEE',
-              },
-            })
-            .catch(() => {});
-        }
-      }
-    });
 
     if (!isBackendMode()) {
       applyPrototypeScenario(
@@ -1856,7 +1832,7 @@ export function useStaffWorkflowCoordination({
       ? (cityDetailStatus?.officerId === staffUser.id && cityDetailStatus.applicationId === selectedStaffAppId
           ? cityDetailStatus.status : 'loading')
       : null,
-    retryCityReview: () => setCityDetailAttempt((attempt) => attempt + 1),
+    retryCityReview: () => setCityReviewAttempt((attempt) => attempt + 1),
     committeeCasesMap,
     staffNotifications,
     setStaffNotifications,

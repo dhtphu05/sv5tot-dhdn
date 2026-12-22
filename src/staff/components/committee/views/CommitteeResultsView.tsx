@@ -421,7 +421,7 @@ export const CommitteeResultsView: React.FC<CommitteeResultsViewProps> = ({
             Mở trang Quyết định công nhận
           </Button>
 
-          {!publicationReadiness.isAlreadyPublished && (
+          {resultsTrack === 'individual' && !publicationReadiness.isAlreadyPublished && (
             <Button
               variant="primary"
               size="md"
@@ -434,6 +434,11 @@ export const CommitteeResultsView: React.FC<CommitteeResultsViewProps> = ({
         </div>
       </div>
 
+      {resultsTrack === 'collective' ? (
+        <p className="text-sm text-[#526B7C]">
+          Mở từng hồ sơ tập thể để hoàn tất quyết định và công bố kết quả.
+        </p>
+      ) : <>
       {/* Factual Result Summary Strip */}
       <section className="bg-white rounded-[12px] border border-[#D4E2EC] shadow-2xs overflow-hidden">
         <div className="grid grid-cols-2 sm:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-[#E6EFF5] text-left">
@@ -567,6 +572,8 @@ export const CommitteeResultsView: React.FC<CommitteeResultsViewProps> = ({
           </>
         )}
       </section>
+
+      </>}
 
       {/* Compact Filters */}
       <div className="bg-white p-3.5 rounded-[12px] border border-[#D4E2EC] flex flex-wrap items-center justify-between gap-3">

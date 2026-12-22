@@ -14,21 +14,29 @@ export function assertNoPortalSubmission(track: Track, id: string): void {
   }
 }
 
+export async function withIndividualWrite<T>(id: string, action: () => Promise<T>): Promise<T> {
+  assertNoPortalSubmission('INDIVIDUAL', id);
+  const key = 'INDIVIDUAL:' + id;
+  pending.add(key);
+  try {
+    return await withSchoolSupplementLock(id, action);
+  } finally {
+    pending.delete(key);
+  }
+}
+
 export function portalSubmissionHandler(
   track: Track,
   handle: (req: Request, res: Response) => Promise<void>
 ): RequestHandler {
   return asyncHandler(async (req, res) => {
     const id = req.params.id;
+    if (track === 'INDIVIDUAL') return withIndividualWrite(id, () => handle(req, res));
     assertNoPortalSubmission(track, id);
     const key = `${track}:${id}`;
     pending.add(key);
     try {
-      if (track === 'INDIVIDUAL') {
-        await withSchoolSupplementLock(id, () => handle(req, res));
-      } else {
-        await handle(req, res);
-      }
+      await handle(req, res);
     } finally {
       pending.delete(key);
     }

@@ -292,9 +292,10 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
           !isCityPublished)
   );
 
-  const effectiveCanMutate = accessCheck.canMutate || canReopenCompletedReview;
+  const hasDecision = Boolean(applicationRecord?.finalResultSummary?.outcome);
+  const effectiveCanMutate = !hasDecision && (accessCheck.canMutate || canReopenCompletedReview);
   const effectiveIsReadOnly = Boolean(
-    accessCheck.isReadOnly && !canReopenCompletedReview
+    hasDecision || (accessCheck.isReadOnly && !canReopenCompletedReview)
   );
 
   const dossierReview = useMemo(

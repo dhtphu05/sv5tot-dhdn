@@ -28,7 +28,7 @@ export interface PublicationDialogProps {
   readiness: PublicationReadinessResult;
   simulateError?: boolean;
   onClose: () => void;
-  onConfirmPublish: () => void;
+  onConfirmPublish: () => void | Promise<void>;
   activeSeasonLabel?: string;
   decisionDoc?: CityRecognitionDecisionMetadata | null;
 }
@@ -42,6 +42,7 @@ export const PublicationDialog: React.FC<PublicationDialogProps> = ({
   activeSeasonLabel,
   decisionDoc,
 }) => {
+  const [publishing, setPublishing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const seasonLabel = activeSeasonLabel || CURRENT_STAFF_SEASON.schoolYear;
 
@@ -53,7 +54,7 @@ export const PublicationDialog: React.FC<PublicationDialogProps> = ({
 
   if (!isOpen) return null;
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     if (!readiness.canPublish) {
       setErrorMessage(
         readiness.blockingMessage || 'Chưa thể công bố kết quả lúc này.'
@@ -65,8 +66,15 @@ export const PublicationDialog: React.FC<PublicationDialogProps> = ({
       setErrorMessage('Chưa thể công bố kết quả lúc này.');
       return;
     }
-    onConfirmPublish();
-    onClose();
+    setPublishing(true);
+    try {
+      await onConfirmPublish();
+      onClose();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Chưa thể công bố. Vui lòng kiểm tra lại danh sách.');
+    } finally {
+      setPublishing(false);
+    }
   };
 
   return (
@@ -98,7 +106,7 @@ export const PublicationDialog: React.FC<PublicationDialogProps> = ({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={onClose} disabled={publishing}
             aria-label="Đóng cửa sổ"
             className="p-1.5 rounded-[7px] text-[#607483] hover:text-[#0F2335] hover:bg-[#EAF2F8] transition-colors cursor-pointer"
           >
@@ -174,13 +182,13 @@ export const PublicationDialog: React.FC<PublicationDialogProps> = ({
           </div>
 
           <div className="pt-2 border-t border-[#E6EFF5] flex items-center justify-end gap-2.5">
-            <Button variant="secondary" size="md" onClick={onClose}>
+            <Button variant="secondary" size="md" onClick={onClose} disabled={publishing}>
               Quay lại
             </Button>
             <Button
               variant="primary"
               size="md"
-              disabled={!readiness.canPublish}
+              disabled={publishing || !readiness.canPublish}
               onClick={handleConfirm}
             >
               Xác nhận công bố kết quả

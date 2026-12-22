@@ -28,6 +28,7 @@ import {
 import {
   CommitteeCaseDetail,
   CommitteeDecisionOutcome,
+  PublicationBatch,
   CommitteeDemoScenarioId,
 } from '../../committeeTypes';
 import {
@@ -71,7 +72,7 @@ export interface CommitteeViewsProps {
     internalNote: string
   ) => void;
   onFinalizeResultSet: () => void;
-  onPublishResults: () => void;
+  onPublishResults: (batch: PublicationBatch) => void | Promise<void>;
   activeSeasonLabel?: string;
 }
 
@@ -135,8 +136,10 @@ export const CommitteeViews: React.FC<CommitteeViewsProps> = ({
     useState<StaffApplicationRecord | null>(null);
   const [secretaryReportMode, setSecretaryReportMode] =
     useState<'quick' | 'detailed'>('quick');
-  const [isPublicationDialogOpen, setIsPublicationDialogOpen] =
-    useState<boolean>(false);
+  const [publication, setPublication] = useState<{
+    batch: PublicationBatch;
+    readiness: ReturnType<typeof getPublicationReadiness>;
+  } | null>(null);
   const [simulatePublishError, setSimulatePublishError] =
     useState<boolean>(false);
 
@@ -170,6 +173,25 @@ export const CommitteeViews: React.FC<CommitteeViewsProps> = ({
     () => getPublicationReadiness(currentUser, applications, committeeCases),
     [currentUser, applications, committeeCases]
   );
+
+  const openPublicationDialog = () => {
+    const decisions = allCommitteeApps.flatMap(({ applicationId }) => {
+      const current = committeeCases[applicationId];
+      return current?.decision && !current.isPublished
+        ? [{ applicationId, outcome: current.decision.outcome }]
+        : [];
+    });
+    const recognizedCount = decisions.filter(d => d.outcome === 'recognized').length;
+    setPublication({
+      batch: { decisionNumber: cityDecisionDoc?.decisionNumber.trim() || '', decisions },
+      readiness: {
+        ...publicationReadiness,
+        totalRecords: decisions.length,
+        recognizedCount,
+        notRecognizedCount: decisions.length - recognizedCount,
+      },
+    });
+  };
 
   // Unique institutions for filtering
   const institutions = useMemo(() => {
@@ -382,7 +404,7 @@ export const CommitteeViews: React.FC<CommitteeViewsProps> = ({
           onRecordDecisionModal={(app) => setDecisionTargetApp(app)}
           onSelectRoute={onSelectRoute}
           onFinalizeResultSet={onFinalizeResultSet}
-          onOpenPublicationDialog={() => setIsPublicationDialogOpen(true)}
+          onOpenPublicationDialog={openPublicationDialog}
           renderCommitteeScenarioStrip={renderCommitteeScenarioStrip}
           onSelectCollective={(app) => setActiveCollectiveWorkspaceApp(app)}
           onOpenCollectiveDecisionModal={(app) => setDecisionTargetCollective(app)}
@@ -398,7 +420,7 @@ export const CommitteeViews: React.FC<CommitteeViewsProps> = ({
           onSelectRoute={onSelectRoute}
           onOpenApplicationWorkspace={onOpenApplicationWorkspace}
           onFinalizeResultSet={onFinalizeResultSet}
-          onOpenPublicationDialog={() => setIsPublicationDialogOpen(true)}
+          onOpenPublicationDialog={openPublicationDialog}
           renderCommitteeScenarioStrip={renderCommitteeScenarioStrip}
           activeSeasonLabel={activeSeasonLabel}
           decisionDoc={cityDecisionDoc}
@@ -544,14 +566,11 @@ export const CommitteeViews: React.FC<CommitteeViewsProps> = ({
 
       {/* Publication Dialog Modal */}
       <PublicationDialog
-        isOpen={isPublicationDialogOpen}
-        readiness={publicationReadiness}
+        isOpen={Boolean(publication)}
+        readiness={publication?.readiness || publicationReadiness}
         simulateError={simulatePublishError}
-        onClose={() => setIsPublicationDialogOpen(false)}
-        onConfirmPublish={() => {
-          onPublishResults();
-          setIsPublicationDialogOpen(false);
-        }}
+        onClose={() => setPublication(null)}
+        onConfirmPublish={() => publication ? onPublishResults(publication.batch) : undefined}
         activeSeasonLabel={activeSeasonLabel}
         decisionDoc={cityDecisionDoc}
       />

@@ -15,6 +15,7 @@ import {
 import {
   CommitteeCaseDetail,
   CommitteeDecisionOutcome,
+  PublicationBatch,
   CommitteeDemoScenarioId,
 } from '../../committeeTypes';
 import { CommitteeViews } from '../committee/CommitteeViews';
@@ -82,6 +83,7 @@ import {
 import { isBackendMode } from '../../../shared/config/executionMode';
 
 export interface StaffBackofficeViewsProps {
+  onRefreshQueue?: () => void;
   currentUser: StaffUser;
   activeRouteId: StaffRouteId;
   applications: StaffApplicationRecord[];
@@ -99,7 +101,7 @@ export interface StaffBackofficeViewsProps {
     internalNote: string
   ) => void;
   onFinalizeResultSet?: () => void;
-  onPublishResults?: () => void;
+  onPublishResults?: (batch: PublicationBatch) => void | Promise<void>;
   adminInstitutions?: Institution[];
   adminSchoolReviewUnits?: SchoolReviewUnitConfig[];
   adminStaffAccounts?: StaffAccount[];
@@ -253,6 +255,7 @@ export const StaffBackofficeViews: React.FC<StaffBackofficeViewsProps> = ({
   activeCommitteeScenarioId = 'committee_needs_review',
   onSelectCommitteeScenario = () => {},
   onOpenApplicationReview,
+  onRefreshQueue,
   onSelectRoute,
   onAssignOfficer,
   onMarkNotificationRead,
@@ -673,6 +676,7 @@ export const StaffBackofficeViews: React.FC<StaffBackofficeViewsProps> = ({
 
   return (
     <StaffApplicationQueueRouteView
+      onRefreshQueue={onRefreshQueue}
       currentUser={currentUser}
       activeRouteId={activeRouteId}
       isOfficer={isOfficer}

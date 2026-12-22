@@ -268,8 +268,22 @@ export function registerIndividualStudentPortalRoutes(
       (session.user.id === app.applicantUserId ||
         session.user.email.toLowerCase() === String(app.student?.email || app.applicantProfileSnapshot?.email || '').toLowerCase());
     const { pendingRevision, ...submitted } = app;
-    res.status(200).json({ success: true, data: ownsApplication && pendingRevision
-      ? { ...submitted, ...pendingRevision, draftEvidenceIds: draftEvidenceIds(app) } : submitted });
+    const data = ownsApplication && pendingRevision
+      ? { ...submitted, ...pendingRevision, draftEvidenceIds: draftEvidenceIds(app) } : submitted;
+    const result = portalState.individualStaffRecords.find(r => r.applicationId === req.params.id)?.finalResultSummary;
+    // Older records may already have copied the committee's unpublished decision to student data.
+    if (result?.outcome && !result.isPublished) {
+      res.status(200).json({ success: true, data: {
+        ...data,
+        status: 'all_reviewed',
+        reviewStage: 'COMMITTEE',
+        decisionCode: undefined,
+        awardedAt: undefined,
+        councilFeedback: undefined,
+      } });
+      return;
+    }
+    res.status(200).json({ success: true, data });
   }));
 
   router.put('/individual/applications/:id/student-view', deps.authenticate, portalSubmissionHandler('INDIVIDUAL', async (req, res) => {
@@ -1005,6 +1019,9 @@ export function registerIndividualStudentPortalRoutes(
     const current = portalState.individualStaffRecords.find((record) => record.applicationId === id);
     if (!existing || !current) throw ApiError.notFound('hồ sơ cá nhân', 'APPLICATION_NOT_FOUND');
     const actor = requirePortalApplicant(req, 'STUDENT', existing.student?.email || existing.applicantProfileSnapshot?.email, existing.applicantUserId);
+    if (current.finalResultSummary?.outcome) {
+      throw ApiError.conflict('Đã hoàn tất xét hồ sơ. Bạn không cần nộp thêm.', 'SUPPLEMENT_NOT_OPEN');
+    }
     const isSchoolStage = current.currentReviewStage === 'SCHOOL';
     const studentRequests = Array.isArray(existing.supplementRequests) ? existing.supplementRequests : [];
     const staffRequests = Array.isArray(current.workspaceState?.supplementRequests) ? current.workspaceState.supplementRequests : [];
