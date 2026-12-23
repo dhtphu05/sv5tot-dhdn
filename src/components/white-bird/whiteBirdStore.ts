@@ -6,6 +6,7 @@
 
 import { isBackendMode } from '../../shared/config/executionMode';
 import { apiRequest } from '../../shared/api/httpClient';
+import { hasPendingDossierWrite, queueDossierWrite } from '../../shared/api/dossierWrites';
 import { StudentProfileDto } from '../../entities/application/studentApplicationTypes';
 import {
   WhiteBirdApplication,
@@ -72,15 +73,56 @@ function saveToStorage(apps: WhiteBirdApplication[]): void {
   notifyListeners();
 }
 
-function syncAppToBackend(app: WhiteBirdApplication): void {
-  if (!isBackendMode()) return;
-  apiRequest<{ success: boolean; data: WhiteBirdApplication }>(
+const writeKey = (id: string) => `white-bird/${id}`;
+const draftErrors = new Map<string, string>();
+const submitting = new Set<string>();
+const confirmedUpdates = new Map<string, number>();
+let hasFreshRecords = false;
+
+export function getWhiteBirdDraftError(id: string): string | undefined {
+  return draftErrors.get(id);
+}
+
+export function hasUnsavedWhiteBirdChanges(id: string): boolean {
+  return draftErrors.has(id) || hasPendingDossierWrite(writeKey(id));
+}
+
+async function persistWhiteBird(app: WhiteBirdApplication, submission = false): Promise<WhiteBirdApplication> {
+  const res = await apiRequest<{ success: boolean; data: WhiteBirdApplication }>(
     `/api/v2/portal/white-bird/applications/${encodeURIComponent(app.id)}`,
     {
       method: 'PUT',
-      body: { application: app },
+      body: { application: app, submission },
     }
-  ).catch(() => {});
+  );
+  const saved = res?.data;
+  if (res?.success !== true || saved?.id !== app.id || saved.status !== app.status ||
+      (submission && (!saved.submittedAt || !Number.isFinite(Date.parse(saved.submittedAt))))) {
+    throw new Error('Máy chủ chưa xác nhận đúng hồ sơ và trạng thái. Vui lòng thử lại.');
+  }
+  const confirmedAt = Date.parse(saved.updatedAt);
+  if (Number.isFinite(confirmedAt)) confirmedUpdates.set(app.id, confirmedAt);
+  return saved;
+}
+
+function syncAppToBackend(app: WhiteBirdApplication, kind: 'draft' | 'save' = 'draft'): void {
+  if (!isBackendMode()) return;
+  void queueDossierWrite(writeKey(app.id), () => persistWhiteBird(app), kind).then(
+    () => {
+      if (storeApps.includes(app) && draftErrors.delete(app.id)) notifyListeners();
+    },
+    (error) => {
+      if (kind === 'draft' && storeApps.includes(app)) {
+        draftErrors.set(app.id, error instanceof Error ? error.message : 'Không thể kết nối máy chủ.');
+        notifyListeners();
+      }
+    }
+  );
+}
+
+export function retryWhiteBirdDraft(id: string): void {
+  const app = storeApps.find((item) => item.id === id);
+  if (app && draftErrors.has(id) && !hasPendingDossierWrite(writeKey(id))) syncAppToBackend(app);
 }
 
 export function getAllWhiteBirdApplications(): WhiteBirdApplication[] {
@@ -95,8 +137,11 @@ export function getSubmittedWhiteBirdApplicationsForUdn(): WhiteBirdApplication[
   return storeApps.filter((app) => app.status !== 'draft');
 }
 
-export async function hydrateWhiteBirdStore(): Promise<WhiteBirdApplication[]> {
+export async function hydrateWhiteBirdStore(options: { requireFresh?: boolean } = {}): Promise<WhiteBirdApplication[]> {
   if (!isBackendMode()) {
+    hasFreshRecords = false;
+    confirmedUpdates.clear();
+    draftErrors.clear();
     storeApps = loadFromStorage();
     notifyListeners();
     return storeApps;
@@ -105,12 +150,29 @@ export async function hydrateWhiteBirdStore(): Promise<WhiteBirdApplication[]> {
     const res = await apiRequest<{ success: boolean; data: WhiteBirdApplication[] }>(
       '/api/v2/portal/white-bird/applications'
     );
-    if (res && Array.isArray(res.data)) {
-      const validRecords = res.data.filter((remote) => Boolean(remote?.id));
-      saveToStorage(validRecords);
+    if (!res?.success || !Array.isArray(res.data)) {
+      throw new Error('Máy chủ chưa trả về danh sách hồ sơ Cánh chim trắng.');
     }
-  } catch {
-    // fallback to local storage
+    // Multiple callers may share a GET started before our PUT. Compare server times only.
+    const records = new Map(res.data.filter((app) => app?.id).map((app) => [app.id, app]));
+    for (const app of storeApps) {
+      const remote = records.get(app.id);
+      const lastWrite = confirmedUpdates.get(app.id);
+      const remoteTime = Date.parse(remote?.updatedAt ?? '');
+      const stale = lastWrite !== undefined && (!remote || !Number.isFinite(remoteTime) ||
+        remoteTime < lastWrite || (remoteTime === lastWrite && remote.status !== app.status));
+      if (stale || submitting.has(app.id) || hasPendingDossierWrite(writeKey(app.id)) ||
+          (draftErrors.has(app.id) && (!remote || remote.status === app.status))) {
+        records.set(app.id, app);
+      } else {
+        draftErrors.delete(app.id);
+      }
+    }
+    hasFreshRecords = true;
+    saveToStorage([...records.values()]);
+  } catch (error) {
+    hasFreshRecords = false;
+    if (options.requireFresh) throw error;
   }
   return storeApps;
 }
@@ -527,8 +589,17 @@ export function syncApplicationWithProfile(
   const current = storeApps[idx];
 
   // Chỉ đồng bộ khi hồ sơ còn là bản nháp
-  if (current.status !== 'draft') {
+  if (current.status !== 'draft' || submitting.has(appId)) {
     return current;
+  }
+  // The logged-in preparer may nominate another person or a collective.
+  if (isBackendMode()) {
+    const normalize = (value?: string) => value?.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+    if (!hasFreshRecords || current.nomineeType !== 'INDIVIDUAL' ||
+        (current.studentId && normalize(current.studentId) !== normalize(profile.studentCode)) ||
+        (current.nomineeName && normalize(current.nomineeName) !== normalize(profile.fullName))) {
+      return current;
+    }
   }
 
   let hasChanges = false;
@@ -550,7 +621,8 @@ export function syncApplicationWithProfile(
     basicUpdates.studentId = profile.studentCode;
     hasChanges = true;
   }
-  if (profile.institutionName && (!current.institutionName || current.institutionName === 'Trường Đại học Bách khoa – ĐHĐN')) {
+  if (profile.institutionName && current.institutionName !== profile.institutionName &&
+      (!current.institutionName || current.institutionName === 'Trường Đại học Bách khoa – ĐHĐN')) {
     basicUpdates.institutionName = profile.institutionName;
     hasChanges = true;
   }
@@ -779,11 +851,13 @@ export function validateWhiteBirdReadiness(app: WhiteBirdApplication): WhiteBird
   };
 }
 
-export function submitWhiteBirdApplication(appId: string): {
+type WhiteBirdSubmissionResult = {
   success: boolean;
   error?: string;
   application?: WhiteBirdApplication;
-} {
+};
+
+function prepareWhiteBirdSubmission(appId: string): WhiteBirdSubmissionResult {
   const idx = storeApps.findIndex((a) => a.id === appId);
   if (idx < 0) {
     return { success: false, error: 'Không tìm thấy hồ sơ Giải thưởng Cánh chim trắng.' };
@@ -824,11 +898,40 @@ export function submitWhiteBirdApplication(appId: string): {
       },
     },
   };
-  const next = [...storeApps];
-  next[idx] = updated;
-  saveToStorage(next);
-  syncAppToBackend(updated);
   return { success: true, application: updated };
+}
+
+function commitSubmission(saved: WhiteBirdApplication): WhiteBirdSubmissionResult {
+  draftErrors.delete(saved.id);
+  saveToStorage(storeApps.map((app) => app.id === saved.id ? saved : app));
+  return { success: true, application: saved };
+}
+
+// The synchronous entry point is for offline demo scenarios only.
+export function submitWhiteBirdApplication(appId: string): WhiteBirdSubmissionResult {
+  if (isBackendMode()) return { success: false, error: 'Cần xác nhận nộp hồ sơ từ máy chủ.' };
+  const prepared = prepareWhiteBirdSubmission(appId);
+  return prepared.application ? commitSubmission(prepared.application) : prepared;
+}
+
+export async function submitWhiteBirdApplicationConfirmed(appId: string): Promise<WhiteBirdSubmissionResult> {
+  if (!isBackendMode()) return submitWhiteBirdApplication(appId);
+  const current = storeApps.find((app) => app.id === appId);
+  if (submitting.has(appId) || (current && !['draft', 'supplement_requested'].includes(current.status))) {
+    return { success: false, error: 'Hồ sơ đang được gửi hoặc đã nộp. Vui lòng kiểm tra trạng thái.' };
+  }
+  const prepared = prepareWhiteBirdSubmission(appId);
+  const application = prepared.application;
+  if (!application) return prepared;
+  submitting.add(appId);
+  try {
+    const saved = await queueDossierWrite(writeKey(appId), () => persistWhiteBird(application, true), 'submit');
+    return commitSubmission(saved);
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : 'Không thể nộp hồ sơ. Vui lòng thử lại.' };
+  } finally {
+    submitting.delete(appId);
+  }
 }
 
 /**
@@ -877,7 +980,7 @@ export function reviewWhiteBirdRequirement(
   const next = [...storeApps];
   next[idx] = updated;
   saveToStorage(next);
-  syncAppToBackend(updated);
+  syncAppToBackend(updated, 'save');
   return updated;
 }
 
@@ -906,7 +1009,7 @@ export function requestWhiteBirdSupplementFromUdn(
   const next = [...storeApps];
   next[idx] = updated;
   saveToStorage(next);
-  syncAppToBackend(updated);
+  syncAppToBackend(updated, 'save');
   return updated;
 }
 
@@ -939,7 +1042,7 @@ export function completeWhiteBirdOfficerReviewForCommittee(
   const next = [...storeApps];
   next[idx] = updated;
   saveToStorage(next);
-  syncAppToBackend(updated);
+  syncAppToBackend(updated, 'save');
   return updated;
 }
 
@@ -972,6 +1075,6 @@ export function recordWhiteBirdCommitteeDecision(
   const next = [...storeApps];
   next[idx] = updated;
   saveToStorage(next);
-  syncAppToBackend(updated);
+  syncAppToBackend(updated, 'save');
   return updated;
 }

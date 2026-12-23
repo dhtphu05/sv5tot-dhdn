@@ -1,6 +1,6 @@
 import type { Request, RequestHandler, Response } from 'express';
 import type { SeasonService } from '../seasons/season.service';
-import { normalizeAcademicYearCode } from '../seasons/seasonTimeline.helper';
+import { formatVietnamTimestampVi, normalizeAcademicYearCode } from '../seasons/seasonTimeline.helper';
 import { ApiError } from '../../shared/errors/apiError';
 import { withSchoolSupplementLock } from './domainPortal.schoolSupplementSync';
 import { asyncHandler } from '../../shared/http/asyncHandler';
@@ -74,13 +74,14 @@ export async function assertPortalSubmissionOpen(
     const awardYear = active.code.split('-')[1];
     const scheduledDeadline = new Date(`${awardYear}-11-30T00:00:00+07:00`);
     const extensionEnd = service.getApplicantSubmissionExtensionEnd(active);
-    const deadline = extensionEnd
-      ? new Date(Math.max(scheduledDeadline.getTime(), extensionEnd.getTime() + 1))
-      : scheduledDeadline;
-    if (!Number.isFinite(deadline.getTime()) || Date.now() >= deadline.getTime()) {
+    // Only seasons with a joint extension share the extended collective intake date.
+    const end = extensionEnd
+      ? new Date(Math.max(scheduledDeadline.getTime() - 1, extensionEnd.getTime(), active.collectiveSubmissionEnd.getTime()))
+      : new Date(scheduledDeadline.getTime() - 1);
+    if (!Number.isFinite(end.getTime()) || Date.now() > end.getTime()) {
       throw ApiError.badRequest(
         extensionEnd
-          ? 'Đã hết hạn nộp hồ sơ Cánh chim trắng. Đợt gia hạn kết thúc vào hết ngày 20/12/2026 theo giờ Việt Nam.'
+          ? `Đã hết hạn nộp hồ sơ Cánh chim trắng. Đợt gia hạn kết thúc lúc ${formatVietnamTimestampVi(end)}.`
           : `Đã hết hạn nộp hồ sơ Cánh chim trắng. Hồ sơ gửi trước ngày 30/11/${awardYear} (giờ Việt Nam).`,
         'WHITE_BIRD_SUBMISSION_WINDOW_CLOSED'
       );

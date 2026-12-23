@@ -4,6 +4,7 @@
  */
 
 export {
+  submitCollectiveAndConfirm,
   submitCollectiveDirectlyToCity,
   type CollectiveSubmissionResult,
 } from '../../staff/collective/collectiveOperations';

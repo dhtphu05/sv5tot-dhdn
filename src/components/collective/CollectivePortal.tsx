@@ -87,7 +87,47 @@ export interface CollectivePortalProps {
   onSwitchToStudentPortal?: () => void;
 }
 
-export const CollectivePortal: React.FC<CollectivePortalProps> = ({
+export const CollectivePortal: React.FC<CollectivePortalProps> = (props) => {
+  const email = (props.currentEmail || props.studentProfileSnapshot?.email || '').trim().toLowerCase();
+  const studentId = (props.studentIdentity?.studentId || '').trim();
+  const content = <CollectivePortalContent {...props} />;
+  if (!isBackendMode()) return content;
+  return <CollectiveHydrationGate key={`${email}/${studentId}`}>{content}</CollectiveHydrationGate>;
+};
+
+function CollectiveHydrationGate({ children }: { children: React.ReactNode }) {
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (error || ready) return;
+    let cancelled = false;
+    resolveDomainServices().collective.listApplications().then((apps) => {
+      if (cancelled) return;
+      if (!Array.isArray(apps)) throw new Error('Dữ liệu hồ sơ không hợp lệ.');
+      hydrateCollectiveStore(apps);
+      setReady(true);
+    }).catch((reason: unknown) => {
+      if (!cancelled) setError(reason instanceof Error && reason.message || 'Vui lòng kiểm tra kết nối.');
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [error, ready]);
+
+  if (ready) return children;
+  if (error) {
+    return (
+      <div role="alert" className="m-6 space-y-3 rounded-xl bg-red-50 p-4 text-sm text-red-800">
+        <p>Chưa tải được hồ sơ tập thể. {error}</p>
+        <Button type="button" onClick={() => setError('')}>Thử tải lại</Button>
+      </div>
+    );
+  }
+  return <div role="status" className="p-6 text-sm text-[#466474]">Đang tải hồ sơ tập thể…</div>;
+}
+
+const CollectivePortalContent: React.FC<CollectivePortalProps> = ({
   initialAppId,
   currentEmail,
   studentIdentity,
@@ -123,22 +163,6 @@ export const CollectivePortal: React.FC<CollectivePortalProps> = ({
     });
     return unsubscribe;
   }, []);
-
-  useEffect(() => {
-    if (!isBackendMode()) return;
-    let cancelled = false;
-    resolveDomainServices()
-      .collective.listApplications()
-      .then((colApps) => {
-        if (!cancelled && Array.isArray(colApps)) {
-          hydrateCollectiveStore(colApps);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [effectiveEmail, effectiveStudentId]);
 
   const allApps = useMemo(() => {
     void storeVersion;

@@ -12,6 +12,7 @@ import {
 } from "./collectiveFixtures";
 import { isBackendMode } from "../../shared/config/executionMode";
 import { apiRequest } from "../../shared/api/httpClient";
+import { hasPendingDossierWrite, queueDossierWrite } from "../../shared/api/dossierWrites";
 
 const LOCAL_STORAGE_KEY = '5tot_collective_applications_store';
 
@@ -167,14 +168,22 @@ export function saveApplicationsToStorage(apps: CollectiveApplication[]): void {
   }
   try {
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(apps));
-    notifyListeners();
   } catch (err) {
     console.error('Failed to save collective applications to storage:', err);
   }
+  notifyListeners();
 }
 
 // In-memory cache
 let cachedApps: CollectiveApplication[] | null = null;
+const pendingSubmissions = new Set<string>();
+const saveErrors = new Map<string, string>();
+const confirmedUpdates = new Map<string, number>();
+const writeKey = (id: string) => `collective/${id}`;
+
+export function getCollectiveSaveError(id: string): string | undefined {
+  return saveErrors.get(id);
+}
 
 export function hydrateCollectiveStore(apps: CollectiveApplication[]): void {
   if (isBackendMode()) {
@@ -184,7 +193,23 @@ export function hydrateCollectiveStore(apps: CollectiveApplication[]): void {
         !isLegacyMockCollectiveId(remote.id) &&
         !isNonUdnCollectiveApp(remote)
     );
-    cachedApps = cleanRemote;
+    // A list request started before a write can finish after it. Only trust
+    // timestamps acknowledged by the API, never an old browser's local clock.
+    const merged = new Map(cleanRemote.map((app) => [app.id, app]));
+    for (const local of cachedApps || []) {
+      const remote = merged.get(local.id);
+      const lastWrite = confirmedUpdates.get(local.id);
+      const remoteTime = Date.parse(remote?.updatedAt ?? '');
+      const stale = lastWrite !== undefined && (!remote || !Number.isFinite(remoteTime) ||
+        remoteTime < lastWrite || (remoteTime === lastWrite && remote.status !== local.status));
+      if (stale || hasPendingDossierWrite(writeKey(local.id)) || pendingSubmissions.has(local.id) ||
+          (saveErrors.has(local.id) && (!remote || remote.status === local.status))) {
+        merged.set(local.id, local);
+      } else {
+        saveErrors.delete(local.id);
+      }
+    }
+    cachedApps = [...merged.values()];
     saveApplicationsToStorage(cachedApps);
     return;
   }
@@ -240,13 +265,9 @@ export function getCollectiveApplicationsForSchoolReviewUnit(
   return getStoreApps().filter((a) => a.schoolReviewUnitId === unitId);
 }
 
-export function saveCollectiveApplication(app: CollectiveApplication): void {
+function cacheCollectiveApplication(savedRecord: CollectiveApplication): void {
   const current = getStoreApps();
-  const index = current.findIndex((a) => a.id === app.id);
-  const savedRecord: CollectiveApplication = {
-    ...app,
-    updatedAt: new Date().toISOString(),
-  };
+  const index = current.findIndex((a) => a.id === savedRecord.id);
   let next: CollectiveApplication[];
   if (index >= 0) {
     next = [...current];
@@ -256,15 +277,64 @@ export function saveCollectiveApplication(app: CollectiveApplication): void {
   }
   cachedApps = next;
   saveApplicationsToStorage(next);
-  if (isBackendMode() && savedRecord.id) {
-    apiRequest(`/api/v2/portal/collective/applications/${encodeURIComponent(savedRecord.id)}`, {
-      method: 'PUT',
-      body: { application: savedRecord },
-    }).catch(() => {});
+}
+
+function writeCollective(app: CollectiveApplication, kind: 'draft' | 'submit' | 'save') {
+  return queueDossierWrite(writeKey(app.id), async () => {
+    const response = await apiRequest<{ success: boolean; data: CollectiveApplication }>(
+      `/api/v2/portal/collective/applications/${encodeURIComponent(app.id)}`,
+      { method: 'PUT', body: { application: app, submission: kind === 'submit' } }
+    );
+    const saved = response?.data;
+    if (response?.success !== true || saved?.id !== app.id || saved.status !== app.status ||
+        (kind === 'submit' && (!saved.submittedAt || !Number.isFinite(Date.parse(saved.submittedAt))))) {
+      throw new Error('Máy chủ chưa xác nhận trạng thái hồ sơ tập thể. Vui lòng thử lại.');
+    }
+    confirmedUpdates.set(app.id, Date.parse(saved.updatedAt));
+    return saved;
+  }, kind);
+}
+
+export async function persistCollectiveSubmission(app: CollectiveApplication): Promise<CollectiveApplication> {
+  if (pendingSubmissions.has(app.id)) throw new Error('Hồ sơ đang được gửi. Vui lòng chờ.');
+  pendingSubmissions.add(app.id);
+  try {
+    const saved = await writeCollective(app, 'submit');
+    saveErrors.delete(app.id);
+    cacheCollectiveApplication(saved);
+    return saved;
+  } finally {
+    pendingSubmissions.delete(app.id);
   }
 }
 
+export function saveCollectiveApplication(app: CollectiveApplication): void {
+  if (pendingSubmissions.has(app.id)) return;
+  const savedRecord = { ...app, updatedAt: new Date().toISOString() };
+  const isDraft = app.status === 'draft' || (
+    (app.status === 'returned_for_correction' || app.status === 'city_supplement_pending') &&
+    getCollectiveApplicationById(app.id)?.status === app.status
+  );
+  cacheCollectiveApplication(savedRecord);
+  if (!isBackendMode() || !savedRecord.id) return;
+  void writeCollective(savedRecord, isDraft ? 'draft' : 'save').then(() => {
+    if (getCollectiveApplicationById(app.id) === savedRecord && saveErrors.delete(app.id)) {
+      notifyListeners();
+    }
+  }).catch((error: unknown) => {
+    if (getCollectiveApplicationById(app.id) !== savedRecord) return;
+    if (!isDraft) {
+      console.warn('Máy chủ chưa xác nhận thay đổi xét duyệt hồ sơ tập thể.');
+      return;
+    }
+    saveErrors.set(app.id, error instanceof Error ? error.message : 'Không thể lưu hồ sơ tập thể.');
+    notifyListeners();
+  });
+}
+
 export function resetCollectiveStore(): void {
+  saveErrors.clear();
+  confirmedUpdates.clear();
   try {
     localStorage.removeItem(LOCAL_STORAGE_KEY);
     sessionStorage.removeItem("5tot_collective_evidence_vault");
