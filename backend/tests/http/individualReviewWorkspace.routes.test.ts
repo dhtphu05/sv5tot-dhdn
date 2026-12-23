@@ -201,6 +201,22 @@ describe('Individual review workspace stages', () => {
     });
   }
 
+  it('after a rejected save both the compact school queue and detail expose the exact missing request', async () => {
+    const id = 'WORKSPACE-RECOVER-PENDING';
+    const { staff } = seedPending(id, 'active');
+    assert.equal((await schoolAction(id, 'complete')).status, 409);
+    const headers = { authorization: 'Bearer review-workspace-test-SCHOOL_OFFICER' };
+    const queue = await fetch(baseUrl + '/school-review/applications?view=summary', { headers });
+    assert.equal(queue.status, 200);
+    const row = (await queue.json()).data.find((record: { applicationId: string }) => record.applicationId === id);
+    assert.equal(row.studentApplication, undefined);
+    assert.deepEqual(row.workspaceState.supplementRequests.map((r: { id: string }) => r.id), [pendingVolunteer.id]);
+    const detail = await fetch(baseUrl + '/individual/applications/' + id + '/review-workspace', { headers });
+    assert.equal(detail.status, 200);
+    assert.deepEqual((await detail.json()).data.workspaceState.supplementRequests, row.workspaceState.supplementRequests);
+    assert.deepEqual(staff.workspaceState.supplementRequests, []);
+  });
+
   function recordCriterion(id: string, criterionId: string) {
     return fetch(`${baseUrl}/school-review/applications/${id}/criteria`, {
       method: 'POST',

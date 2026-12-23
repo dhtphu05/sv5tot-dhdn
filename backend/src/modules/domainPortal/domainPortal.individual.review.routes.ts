@@ -6,6 +6,7 @@
  * committee decision, and result publication.
  */
 
+import { isDeepStrictEqual } from 'node:util';
 import { type Router, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import { requireRole } from '../../shared/middleware/requireRole';
@@ -29,6 +30,7 @@ import {
 } from './domainPortal.individual.sync';
 import { ApiError } from '../../shared/errors/apiError';
 import { assertNoPortalSubmission } from './domainPortal.submission';
+import { isWaiting } from './domainPortal.supplementTarget';
 import {
   submittedApplication,
   acknowledgeSchoolReturns,
@@ -46,6 +48,60 @@ function assertEditableReview(id: string, school: boolean) {
   if (record?.finalResultSummary?.outcome || (school && record?.schoolReviewSummary?.isForwardedToCity)) {
     throw ApiError.conflict('Hồ sơ đã có kết luận hoặc đã chuyển cấp. Vui lòng tải lại hồ sơ.');
   }
+}
+
+type ReviewRow = (typeof portalState.individualStaffRecords)[number];
+
+function isWaitingForSchoolSupplement(request: ReviewRow) {
+  return request.originatingReviewStage !== 'CITY' && isWaiting(request);
+}
+
+function isReturnedSchoolSupplement(request: ReviewRow) {
+  return request.originatingReviewStage !== 'CITY' && request.staffStatus === 'student_returned' &&
+    !request.resolutionStatus && request.status !== 'cancelled';
+}
+
+type SchoolDecision = 'complete' | ((criterionId: string) => boolean);
+
+function rejectPendingSchoolReview(res: Response, current: ReviewRow, requests: ReviewRow[], decision: SchoolDecision) {
+  const blocked = requests.some(request => isWaitingForSchoolSupplement(request) &&
+    (decision === 'complete' || decision(request.criterionId || request.requirementId)));
+  if (blocked) {
+    res.status(409).json({
+      success: false, errorCode: 'SCHOOL_SUPPLEMENT_PENDING',
+      error: 'Còn yêu cầu bổ sung đang chờ sinh viên. Vui lòng chờ phản hồi hoặc thu hồi yêu cầu trước khi chốt.',
+    });
+    return true;
+  }
+  if (decision === 'complete' && requests.some(r =>
+    isReturnedSchoolSupplement(r) &&
+    (r.respondedAt || (Array.isArray(r.responses) && r.responses.length)) &&
+    current.workspaceState?.supplementRequests?.some((copy: { id: string }) => copy.id === r.id))) {
+    res.status(409).json({
+      success: false, errorCode: 'SCHOOL_SUPPLEMENT_REVIEW_REQUIRED',
+      error: 'Có phản hồi bổ sung chưa được xét. Vui lòng tải lại hồ sơ và xem phản hồi trước khi chốt.',
+    });
+    return true;
+  }
+  return false;
+}
+
+function schoolRequestsForDecision(
+  res: Response, current: ReviewRow, actor: ReturnType<typeof resolveSessionActor>, decision: SchoolDecision
+) {
+  if (actor.role !== 'ADMIN' && (actor.role !== 'SCHOOL_OFFICER' || !actor.unitId || actor.unitId !== current.schoolReviewUnitId)) {
+    res.status(403).json({ success: false, error: 'Hồ sơ không thuộc đơn vị xét sơ tuyển của bạn.' });
+    return;
+  }
+  if (current.currentReviewStage !== 'SCHOOL') {
+    res.status(409).json({ success: false, errorCode: 'REVIEW_STAGE_MISMATCH', error: 'Hồ sơ không ở cấp xét sơ tuyển.' });
+    return;
+  }
+  const student = portalState.studentApplications[current.applicationId] || current.studentApplication;
+  const requests = schoolRequestsForDisplay(mergeSavedSchoolSupplementRequests(
+    [], student?.supplementRequests, current.workspaceState?.supplementRequests
+  ));
+  if (!rejectPendingSchoolReview(res, current, requests, decision)) return requests;
 }
 
 function staffSession(req: Request) {
@@ -231,7 +287,8 @@ export function registerIndividualReviewPortalRoutes(router: Router, authenticat
             applicantProfileSnapshot: _applicantProfileSnapshot,
             ...row
           } = r;
-          return schoolRecordForDisplay({ ...row, schoolPreliminaryStatus });
+          return schoolRecordForDisplay({ ...row, schoolPreliminaryStatus },
+            (portalState.studentApplications[r.applicationId] || r.studentApplication)?.supplementRequests);
         }
         return schoolRecordForDisplay({
           ...r,
@@ -260,6 +317,9 @@ export function registerIndividualReviewPortalRoutes(router: Router, authenticat
       }
 
       const current = portalState.individualStaffRecords[idx];
+      const actor = resolveSessionActor(req);
+      const requests = schoolRequestsForDecision(res, current, actor, key => key === criterionId && status === 'reviewed');
+      if (!requests) return;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const nextCriteria = (current.criteriaReview || []).map((c: Record<string, any>) =>
         c.criterionId === criterionId
@@ -269,7 +329,8 @@ export function registerIndividualReviewPortalRoutes(router: Router, authenticat
       const updated = {
         ...current,
         studentApplication: submittedApplication(current.studentApplication),
-        schoolPreliminaryStatus: 'under_review',
+        schoolPreliminaryStatus: requests.some(isWaitingForSchoolSupplement) ? 'supplement_requested'
+          : requests.some(isReturnedSchoolSupplement) ? 'supplement_returned' : 'under_review',
         criteriaReview: nextCriteria,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         reviewedCriteriaCount: nextCriteria.filter((c: Record<string, any>) => c.status === 'reviewed').length,
@@ -277,7 +338,6 @@ export function registerIndividualReviewPortalRoutes(router: Router, authenticat
       portalState.individualStaffRecords[idx] = updated;
       savePortalStateToDisk();
 
-      const actor = resolveSessionActor(req);
       appendPortalAuditLog({
         track: 'INDIVIDUAL',
         applicationId: id,
@@ -373,21 +433,22 @@ export function registerIndividualReviewPortalRoutes(router: Router, authenticat
       const schoolRequests = isSchoolReview
         ? acknowledgeSchoolReturns(mergeSavedSchoolSupplementRequests(
             incomingWorkspace?.supplementRequests,
-            savedStudentApplication?.supplementRequests,
+            (savedStudentApplication || current.studentApplication)?.supplementRequests,
             current.workspaceState?.supplementRequests
           ), incomingWorkspace)
         : undefined;
-      // Do not let a stale tab create a new completion event for a return it never saw.
-      if (schoolRequests && incomingWorkspace?.completedAt && workflowStatus === 'review_completed' &&
-          schoolRequestsForDisplay(schoolRequests).some(r =>
-            r.staffStatus === 'student_returned' && r.originatingReviewStage !== 'CITY' &&
-            (r.respondedAt || (Array.isArray(r.responses) && r.responses.length)) &&
-            current.workspaceState?.supplementRequests?.some((copy: { id: string }) => copy.id === r.id))) {
-        res.status(409).json({
-          success: false, errorCode: 'SCHOOL_SUPPLEMENT_REVIEW_REQUIRED',
-          error: 'Có phản hồi bổ sung chưa được xét. Vui lòng tải lại hồ sơ và xem phản hồi trước khi chốt.',
-        });
-        return;
+      if (schoolRequests) {
+        const completing = Boolean(incomingWorkspace?.completedAt) ||
+          (workflowStatus === 'review_completed' && current.workflowStatus !== 'review_completed') ||
+          ['preliminary_completed', 'recommended_forwarding', 'not_recommended'].includes(schoolPreliminaryStatus);
+        // Saving a different criterion can carry an older grade on the pending one.
+        const decision: SchoolDecision = completing ? 'complete' : key => {
+          const grade = incomingWorkspace?.criterionConclusions?.[key];
+          const previous = current.workspaceState;
+          return (grade && !isDeepStrictEqual(grade, previous?.criterionConclusions?.[key])) ||
+            (incomingWorkspace?.criterionCompletedMap?.[key] === true && !previous?.criterionCompletedMap?.[key]);
+        };
+        if (rejectPendingSchoolReview(res, current, schoolRequestsForDisplay(schoolRequests), decision)) return;
       }
       if (isSchoolReview && studentSupplementCreated &&
           !schoolRequests?.some((request) => request.id === studentSupplementCreated.id)) {
@@ -453,12 +514,12 @@ export function registerIndividualReviewPortalRoutes(router: Router, authenticat
         Array.isArray(workspaceState?.supplementRequests) ? workspaceState.supplementRequests : []
       );
       const activeWaitingSupps = requests.filter(
-        (r: Record<string, any>) =>
-          r.staffStatus === 'waiting_student' && (r.status === 'active' || (isSchoolReview && r.status === 'completed'))
+        (r: ReviewRow) =>
+          isSchoolReview ? isWaitingForSchoolSupplement(r) : r.staffStatus === 'waiting_student' && r.status === 'active'
       );
       const activeReturnedSupps = requests.filter(
-        (r: Record<string, any>) =>
-          r.staffStatus === 'student_returned' && (r.status === 'active' || (isSchoolReview && r.status === 'completed'))
+        (r: ReviewRow) =>
+          isSchoolReview ? isReturnedSchoolSupplement(r) : r.staffStatus === 'student_returned' && r.status === 'active'
       );
       const waitingSupp = activeWaitingSupps[0];
       const returnedSupp = activeReturnedSupps[0];
@@ -763,6 +824,7 @@ export function registerIndividualReviewPortalRoutes(router: Router, authenticat
 
       const actor = resolveSessionActor(req);
       const current = portalState.individualStaffRecords[idx];
+      if (!schoolRequestsForDecision(res, current, actor, 'complete')) return;
       const nextRec =
         recommendation === 'not_recommended'
           ? 'not_recommended'
@@ -866,6 +928,7 @@ export function registerIndividualReviewPortalRoutes(router: Router, authenticat
 
       const actor = resolveSessionActor(req);
       const current = portalState.individualStaffRecords[idx];
+      if (!schoolRequestsForDecision(res, current, actor, 'complete')) return;
       const now = new Date().toISOString();
 
       if (portalState.studentApplications[id]) {

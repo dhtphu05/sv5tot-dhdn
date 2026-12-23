@@ -39,6 +39,8 @@ import {
   evaluateCriterionAssessment,
   evaluateApplicationDossierReview,
   getActiveSupplementForScope,
+  isWaitingSchoolSupplement,
+  isReturnedSchoolSupplement,
   getCriterionReviewState,
   getDeclarationReviewState,
   getDeclarationsForRequirement,
@@ -49,6 +51,7 @@ import {
 import { ReviewApplicationHeader } from './ReviewApplicationHeader';
 import { InlineRowReviewControls } from './InlineRowReviewControls';
 import { EvidenceReviewViewer } from './EvidenceReviewViewer';
+import { schoolEvidencePreview } from './schoolEvidencePreview';
 import {
   SupplementRequestFormModal,
   SupplementRequestFormPayload,
@@ -231,7 +234,8 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
     isOpen: boolean;
     evidence: ApplicationEvidence | null;
     evidenceList: ApplicationEvidence[];
-    scope: SelectedReviewScope;
+    scope: SelectedReviewScope | null;
+    declaration?: ApplicationDeclaration;
     requirementTitle: string;
     declarationTitle?: string;
   }>({
@@ -245,6 +249,7 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
   const [supplementModalState, setSupplementModalState] = useState<{
     isOpen: boolean;
     scope: SelectedReviewScope;
+    requestId?: string;
     initialDraft?: string;
   }>({
     isOpen: false,
@@ -481,8 +486,10 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
     applicationRecord,
     workspaceState,
     studentApp,
-    activeCriterionId,
-    selectedScope,
+    activeCriterionId: isSchoolStage && evidenceViewerState.isOpen && evidenceViewerState.scope
+      ? evidenceViewerState.scope.criterionId : activeCriterionId,
+    selectedScope: isSchoolStage && evidenceViewerState.isOpen && evidenceViewerState.scope
+      ? evidenceViewerState.scope : selectedScope,
     effectiveCanMutate,
     effectiveStage,
     isSchoolStage,
@@ -503,12 +510,18 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
     );
   }
 
+  const pending = isSchoolStage && !isSchoolForwarded
+    ? (workspaceState.supplementRequests || []).filter(r =>
+      isWaitingSchoolSupplement(workspaceState, r) || isReturnedSchoolSupplement(workspaceState, r))
+    : [];
+  const waiting = pending.some(r => isWaitingSchoolSupplement(workspaceState, r));
+  const schoolBlocked = isSchoolStage && !isSchoolForwarded && completionCheck.hasActiveSupplementBlocker;
   const isApplicationCompleted = isSchoolStage
-    ? Boolean(workspaceState.completedAt) ||
+    ? !schoolBlocked && (Boolean(workspaceState.completedAt) ||
       applicationRecord.schoolPreliminaryStatus === 'preliminary_completed' ||
       applicationRecord.schoolPreliminaryStatus === 'recommended_forwarding' ||
       applicationRecord.schoolPreliminaryStatus === 'not_recommended' ||
-      applicationRecord.schoolPreliminaryStatus === 'forwarded_to_city'
+      applicationRecord.schoolPreliminaryStatus === 'forwarded_to_city')
     : applicationRecord.workflowStatus === 'review_completed' ||
       Boolean(workspaceState.completedAt);
 
@@ -526,7 +539,9 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
 
       {/* COMPACT APPLICATION HEADER */}
       <ReviewApplicationHeader
-        applicationRecord={applicationRecord}
+        applicationRecord={schoolBlocked ? {
+          ...applicationRecord, schoolPreliminaryStatus: waiting ? 'supplement_requested' : 'supplement_returned',
+        } : applicationRecord}
         completedCriteriaCount={dossierReview.concludedCriteriaCount}
         canCompleteApplication={completionCheck.allowed}
         isApplicationCompleted={isApplicationCompleted}
@@ -550,6 +565,43 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
         schoolReviewUnitName={schoolReviewUnitName}
         isReadOnly={effectiveIsReadOnly}
       />
+
+      {pending.length > 0 && (
+        <section aria-label="Bổ sung cần xử lý" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-950">
+          <h3 className="font-bold">Còn {pending.length} yêu cầu bổ sung cần xử lý trước khi chốt sơ tuyển</h3>
+          {pending.map(r => {
+            const canRecall = isWaitingSchoolSupplement(workspaceState, r);
+            return (
+              <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                <div className="min-w-0 flex-1 break-words">
+                  <strong>{CRITERIA[r.criterionId]?.name || r.criterionName}</strong>
+                  {' · '}{canRecall ? 'Chờ sinh viên' : 'Đã nhận phản hồi, cần xét lại'} · {r.requestedAt}
+                  <div>{r.message}</div>
+                </div>
+                {effectiveCanMutate && (canRecall ? (
+                  <button type="button" className="cursor-pointer rounded-lg border border-amber-300 bg-white px-3 py-2 font-semibold"
+                    onClick={() => setSupplementModalState({
+                      isOpen: true, requestId: r.id, scope: {
+                        criterionId: r.criterionId, requirementId: r.requirementId || r.criterionId,
+                        declarationId: r.declarationId,
+                      },
+                    })}>
+                    Xem và thu hồi
+                  </button>
+                ) : (
+                  <button type="button" className="cursor-pointer font-semibold text-[#0D78AE]"
+                    onClick={() => {
+                      handleSelectCriterion(r.criterionId);
+                      document.getElementById(`criterion-section-${r.criterionId}`)?.scrollIntoView({ block: 'start' });
+                    }}>
+                    Xét lại tiêu chí
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+        </section>
+      )}
 
       {/* HORIZONTAL CRITERION ANCHOR BAR (UX-S5.2) */}
       <div className="w-full bg-white rounded-[16px] p-2.5 sm:p-3 shadow-[0_2px_12px_rgba(23,42,58,0.04)] border border-[#E2ECF2] flex flex-wrap items-center justify-between gap-2.5">
@@ -762,7 +814,9 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
         </div>
 
         <div className="flex items-center gap-2 self-end sm:self-auto">
-          {dossierReview.concludedCriteriaCount === 0 ? (
+          {schoolBlocked ? (
+            <span className="text-[12px] font-semibold text-amber-800">Chưa thể chuyển hồ sơ · Cần xử lý bổ sung</span>
+          ) : dossierReview.concludedCriteriaCount === 0 ? (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-[12px] font-medium bg-[#F1F5F9] text-[#64748B] border border-[#E2E8F0]">
               <span>{isSchoolStage ? 'Đang xét sơ tuyển' : 'Đang thẩm định'} (chưa có tiêu chí kết luận)</span>
             </span>
@@ -800,6 +854,10 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
           onSelectCriterion={(critId) => handleSelectCriterion(critId as any)}
           highlightedRequirementId={selectedScope.requirementId}
           onInspectEvidence={(ev, req) => {
+            if (isSchoolStage) {
+              setEvidenceViewerState({ isOpen: true, evidence: ev, ...schoolEvidencePreview(ev, req) });
+              return;
+            }
             const allScopeFiles = req
               ? req.declarations.flatMap((d) => d.evidenceFiles || [])
               : [ev];
@@ -817,11 +875,10 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
           }}
           onOpenRegulation={(critId, reqId) => {
             if (reqId) {
-              setSelectedScope((prev) => ({
-                ...prev,
+              setSelectedScope({
                 criterionId: critId as any,
                 requirementId: reqId,
-              }));
+              });
             }
             setInspectorMode('regulation');
             setIsCompactInspectorOpen(true);
@@ -932,6 +989,13 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
           onContinueAfterSupplement={handleContinueReviewAfterSupplement}
           onOpenFullHistory={() => setIsHistoryDrawerOpen(true)}
           onOpenEvidenceViewer={(ev, evList, scope, reqTitle, declTitle) => {
+            if (isSchoolStage) {
+              const declarations = getDeclarationsForRequirement(effectiveStudentApp, scope.criterionId, scope.requirementId);
+              setEvidenceViewerState({ isOpen: true, evidence: ev, ...schoolEvidencePreview(ev, {
+                id: scope.requirementId, criterionId: scope.criterionId, title: reqTitle, declarations,
+              }) });
+              return;
+            }
             setEvidenceViewerState({
               isOpen: true,
               evidence: ev,
@@ -955,7 +1019,7 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
           evidenceList={evidenceViewerState.evidenceList}
           scope={evidenceViewerState.scope}
           requirementTitle={evidenceViewerState.requirementTitle}
-          declaration={selectedDeclaration}
+          declaration={isSchoolStage ? evidenceViewerState.declaration : selectedDeclaration}
           currentEvidenceStatus={
             workspaceState.evidenceRecords?.[evidenceViewerState.evidence.id]
               ?.status || 'not_reviewed'
@@ -985,8 +1049,12 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
       )}
 
       {supplementModalState.isOpen && (() => {
+        const request = supplementModalState.requestId
+          ? pending.find(r => r.id === supplementModalState.requestId && isWaitingSchoolSupplement(workspaceState, r))
+          : getActiveSupplementForScope(workspaceState, supplementModalState.scope);
+        if (supplementModalState.requestId && !request) return null;
         const modalCritDef = CRITERIA_DEFINITIONS[supplementModalState.scope.criterionId];
-        let modalReqTitle = selectedRequirementDef.title;
+        let modalReqTitle = request?.requirementTitle || request?.criterionName || selectedRequirementDef.title;
         if (modalCritDef) {
           for (const g of modalCritDef.groups) {
             const reqMatch = g.requirements.find(
@@ -1006,7 +1074,7 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
         const modalDeclMatch = modalDecls.find(
           (d) => d.id === supplementModalState.scope.declarationId
         );
-        const modalDeclTitle = modalDeclMatch?.value || selectedDeclaration?.value;
+        const modalDeclTitle = modalDeclMatch?.value || request?.declarationTitle;
 
         return (
           <SupplementRequestFormModal
@@ -1028,10 +1096,7 @@ export const OfficerReviewWorkspace: React.FC<OfficerReviewWorkspaceProps> = ({
             requirementTitle={modalReqTitle}
             declarationTitle={modalDeclTitle}
             isCityWindowClosed={false}
-            existingActiveRequest={getActiveSupplementForScope(
-              workspaceState,
-              supplementModalState.scope
-            )}
+            existingActiveRequest={request}
             initialDraftMessage={supplementModalState.initialDraft}
             onClose={() => setSupplementModalState({ isOpen: false, scope: selectedScope })}
             onConfirmSend={handleConfirmSendSupplement}

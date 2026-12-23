@@ -47,6 +47,7 @@ import {
 import { isApplicationForwardedToCityScope } from '../../staff/committeeSelectors';
 import { SchoolForwardingRecommendation } from '../../staff/schoolReviewTypes';
 import { isApplicationInSchoolScope } from '../../staff/schoolSelectors';
+import { isWaitingSchoolSupplement, isReturnedSchoolSupplement } from '../../staff/reviewSelectors';
 import {
   assignCityOfficer,
   hydrateCollectiveStore,
@@ -79,7 +80,7 @@ import {
 } from '../../entities/committee/committeeWorkflowMutators';
 import { isBackendMode } from '../../shared/config/executionMode';
 import { resolveDomainServices } from '../../entities/services/modeResolver';
-import { apiRequest } from '../../shared/api/httpClient';
+import { apiRequest, BackendApiError } from '../../shared/api/httpClient';
 import { hydrateWhiteBirdStore } from '../../components/white-bird/whiteBirdStore';
 
 const HERO_STAFF_APP_ID = 'APP-2026-DN-102220123';
@@ -297,6 +298,7 @@ export function useStaffWorkflowCoordination({
     status: 'loading' | 'ready' | 'error';
   } | null>(null);
   const [cityReviewAttempt, setCityReviewAttempt] = useState(0);
+  const [schoolReviewAttempt, setSchoolReviewAttempt] = useState(0);
   const isBackendSchoolOfficer = isBackendMode() && staffUser.primaryRole === 'SCHOOL_OFFICER';
   const [schoolQueueStatus, setSchoolQueueStatus] = useState<SchoolLoadStatus>('loading');
   const [schoolDetailStatus, setSchoolDetailStatus] = useState<{
@@ -666,6 +668,7 @@ export function useStaffWorkflowCoordination({
     usesCityQueue,
     trackCityQueue,
     cityReviewAttempt,
+    schoolReviewAttempt,
     isBackendSchoolOfficer,
   ]);
 
@@ -1193,14 +1196,19 @@ export function useStaffWorkflowCoordination({
       const completedCount = Object.values(
         result.nextWorkspace.criterionCompletedMap || {}
       ).filter(Boolean).length;
+      const school = staffUser.primaryRole === 'SCHOOL_OFFICER';
       const waitingSupp = (result.nextWorkspace.supplementRequests || []).find(
-        (r) => r.status === 'active' && r.staffStatus === 'waiting_student'
+        (r) => school ? isWaitingSchoolSupplement(result.nextWorkspace, r)
+          : r.status === 'active' && r.staffStatus === 'waiting_student'
       );
       const returnedSupp = (result.nextWorkspace.supplementRequests || []).find(
-        (r) => r.status === 'active' && r.staffStatus === 'student_returned'
+        (r) => school ? isReturnedSchoolSupplement(result.nextWorkspace, r)
+          : r.status === 'active' && r.staffStatus === 'student_returned'
       );
 
       const nextSchoolStatus =
+        school && waitingSupp ? 'supplement_requested' :
+        school && returnedSupp ? 'supplement_returned' :
         result.nextSchoolPreliminaryStatus ||
         (staffUser.primaryRole === 'SCHOOL_OFFICER'
           ? result.nextStaffStatus === 'review_completed'
@@ -1400,7 +1408,14 @@ export function useStaffWorkflowCoordination({
           }
         ).then(
           () => onPersisted?.(true),
-          () => onPersisted?.(false)
+          (error) => {
+            if (school && error instanceof BackendApiError && error.code.startsWith('SCHOOL_SUPPLEMENT_')) {
+              // Discard the optimistic grade, reload the queue and the latest submitted evidence.
+              setSchoolQueueStatus('loading');
+              setSchoolReviewAttempt(attempt => attempt + 1);
+            }
+            onPersisted?.(false);
+          }
         );
       } else {
         const hasWaitingSupp = result.nextWorkspace.supplementRequests.some(
@@ -1715,15 +1730,15 @@ export function useStaffWorkflowCoordination({
   ]);
 
   const handleRecordRecommendation = useCallback(
-    (
+    async (
       applicationId: string,
       recommendation: SchoolForwardingRecommendation,
       notes?: string,
       reason?: string
     ) => {
       if (isBackendMode()) {
-        resolveDomainServices()
-          .schoolReview.completeSchoolPreliminaryReview({
+        try {
+          await resolveDomainServices().schoolReview.completeSchoolPreliminaryReview({
             applicationId,
             recommendation:
               recommendation === 'not_recommended'
@@ -1738,8 +1753,13 @@ export function useStaffWorkflowCoordination({
               role: 'SCHOOL_OFFICER',
               unitId: staffUser.schoolReviewUnitId,
             },
-          })
-          .catch(() => {});
+          });
+        } catch (error) {
+          setSchoolQueueStatus('loading');
+          setSchoolReviewAttempt(attempt => attempt + 1);
+          window.alert(error instanceof BackendApiError ? error.message : 'Chưa lưu được kết luận đề xuất. Vui lòng thử lại.');
+          return;
+        }
       }
 
       setStaffApplications((prev) => {

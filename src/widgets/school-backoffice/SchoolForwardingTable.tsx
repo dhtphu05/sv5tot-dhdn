@@ -161,11 +161,10 @@ export const SchoolForwardingTable: React.FC<SchoolForwardingTableProps> = ({
       const isAlreadyForwarded =
         app.schoolPreliminaryStatus === 'forwarded_to_city' ||
         app.schoolReviewSummary?.isForwardedToCity;
-      const hasOpenSupplement =
-        app.supplementSummary?.activeStatus === 'waiting_student';
+      const hasOpenSupplement = criteriaSummaryMap.get(app.applicationId)?.supplementBlocker;
       return !isAlreadyForwarded && !hasOpenSupplement;
     });
-  }, [filteredList, batchStatus]);
+  }, [filteredList, batchStatus, criteriaSummaryMap]);
 
   const selectablePassing5 = selectableAppsInView.filter(
     (app) =>
@@ -466,14 +465,13 @@ export const SchoolForwardingTable: React.FC<SchoolForwardingTableProps> = ({
                       ? isSelected
                       : app.schoolPreliminaryStatus === 'forwarded_to_city' ||
                         Boolean(app.schoolReviewSummary?.isForwardedToCity);
-                  const hasActiveSupplement =
-                    app.supplementSummary?.activeStatus === 'waiting_student';
+                  const summary = criteriaSummaryMap.get(app.applicationId);
+                  const hasActiveSupplement = summary?.supplementBlocker;
                   const canSelect =
                     batchStatus === 'DRAFT' &&
                     !isForwarded &&
-                    !hasActiveSupplement;
+                    (!hasActiveSupplement || isSelected);
 
-                  const summary = criteriaSummaryMap.get(app.applicationId);
                   const ethics = summary?.items.find((i) => i.criterionId === 'ethics');
                   const academic = summary?.items.find((i) => i.criterionId === 'academic');
                   const physical = summary?.items.find((i) => i.criterionId === 'physical');
@@ -517,7 +515,7 @@ export const SchoolForwardingTable: React.FC<SchoolForwardingTableProps> = ({
                           </span>
                         ) : hasActiveSupplement ? (
                           <span
-                            title="Hồ sơ đang chờ sinh viên bổ sung minh chứng"
+                            title={hasActiveSupplement}
                             className="text-[#D97706]"
                           >
                             <AlertCircle size={15} className="mx-auto" />
@@ -582,6 +580,8 @@ export const SchoolForwardingTable: React.FC<SchoolForwardingTableProps> = ({
                           <span className="text-[12px] font-medium text-[#64748B]">
                             Không gửi đợt này
                           </span>
+                        ) : hasActiveSupplement ? (
+                          <span className="text-[12px] font-medium text-[#B45309]">{hasActiveSupplement}</span>
                         ) : summary?.allPassed ? (
                           <span className="text-[12px] font-bold text-[#15803D]">
                             Đạt 5/5 tiêu chí

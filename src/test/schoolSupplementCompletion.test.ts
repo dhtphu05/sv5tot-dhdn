@@ -16,8 +16,8 @@ const officer = STAFF_DEMO_USERS.SCHOOL_OFFICER;
 const app = {
   ...INITIAL_STAFF_APPLICATIONS[0], currentReviewStage: 'SCHOOL' as const,
   schoolReviewUnitId: officer.schoolReviewUnitId, schoolReviewSummary: undefined,
-  schoolPreliminaryStatus: 'recommended_forwarding' as const, supplementSummary: undefined,
-  reviewedCriteriaCount: 5, finalResultSummary: undefined,
+  schoolPreliminaryStatus: 'recommended_forwarding' as const, supplementSummary: { requestCount: 0, activeStatus: null },
+  reviewedCriteriaCount: 5, finalResultSummary: null,
 };
 type Request = ApplicationReviewWorkspaceState['supplementRequests'][number];
 const pending: Request = {
@@ -57,7 +57,7 @@ function table(ws: ApplicationReviewWorkspaceState) {
 
 for (const status of ['active', 'open'] as const) {
   test('a whole-criterion ' + status + ' request overrides readiness even with five saved passes', () => {
-    const ws = workspace(recalled, { ...pending, status });
+    const ws = workspace(recalled, { ...pending, status } as Request);
     const dossier = evaluateApplicationDossierReview(ws, INITIAL_STUDENT_APPLICATION);
     assert.equal(dossier.criteriaResults.volunteer.reviewProgress, 'needs_supplement');
     assert.equal(dossier.passedCriteriaCount, 5);
@@ -81,7 +81,8 @@ test('school officer can still grade other criteria while waiting', () => {
   function Officer() {
     actions = useOfficerReviewMutations({
       currentUser: officer, applicationRecord: app, workspaceState: workspace(pending),
-      studentApp: INITIAL_STUDENT_APPLICATION, activeCriterionId: 'academic', selectedScope: pending,
+      studentApp: INITIAL_STUDENT_APPLICATION, activeCriterionId: 'academic',
+      selectedScope: { criterionId: 'volunteer', requirementId: 'volunteer' },
       effectiveCanMutate: true, effectiveStage: 'SCHOOL', isSchoolStage: true, isCompletionAllowed: false,
       showToast: m => messages.push(m), onMutateWorkspaceState: update => writes.push(update),
     });

@@ -63,7 +63,7 @@ export interface EvidenceReviewViewerProps {
   isOpen: boolean;
   evidence: ApplicationEvidence | null;
   evidenceList: ApplicationEvidence[];
-  scope: SelectedReviewScope;
+  scope: SelectedReviewScope | null;
   requirementTitle: string;
   declaration?: ApplicationDeclaration;
   currentEvidenceStatus: StaffEvidenceReviewStatus;
@@ -490,7 +490,8 @@ export const EvidenceReviewViewer: React.FC<EvidenceReviewViewerProps> = ({
 
   if (!isOpen || !evidence) return null;
 
-  const criterionToken = CRITERIA[scope.criterionId];
+  const criterionToken = scope && CRITERIA[scope.criterionId];
+  const supplementScope = isSchoolStage && !scope?.declarationId ? null : scope;
   const statusMeta = EVIDENCE_REVIEW_STATUS_META[currentEvidenceStatus] || EVIDENCE_REVIEW_STATUS_META.not_reviewed;
   const currentIndex = evidenceList.findIndex((f) => f.id === evidence.id);
   const hasPrev = currentIndex > 0;
@@ -500,7 +501,7 @@ export const EvidenceReviewViewer: React.FC<EvidenceReviewViewerProps> = ({
   const rawAiInsight = getEvidenceAiInsight(evidence.id);
   const isRealMinhChungFile = Boolean(evidence.url?.includes('/minhchung_test/'));
   const aiInsight =
-    rawAiInsight && rawAiInsight.criterionId === scope.criterionId && !isRealMinhChungFile
+    rawAiInsight && rawAiInsight.criterionId === scope?.criterionId && !isRealMinhChungFile
       ? rawAiInsight
       : undefined;
   const isNewSupplementFile = evidence.id.includes('supp-new');
@@ -578,7 +579,7 @@ export const EvidenceReviewViewer: React.FC<EvidenceReviewViewerProps> = ({
           {/* Breadcrumb Context: Criterion -> Requirement -> Declaration */}
           <div className="flex items-center gap-2 min-w-0">
             <span className="px-2.5 py-0.5 rounded-[6px] bg-white/12 text-[#7CC4EE] text-[11.5px] font-bold shrink-0">
-              0{criterionToken.number} · {criterionToken.name}
+              {criterionToken ? `0${criterionToken.number} · ${criterionToken.name}` : 'Minh chứng'}
             </span>
             <span className="text-white/30">→</span>
             <span className="text-[12.5px] text-[#D6E6F2] font-medium truncate max-w-[240px]">
@@ -949,12 +950,12 @@ export const EvidenceReviewViewer: React.FC<EvidenceReviewViewerProps> = ({
                 {/* AI Action Shortcuts */}
                 {aiInsight && (
                   <div className="pt-1 flex items-center gap-2 flex-wrap">
-                    {aiInsight.draftSupplementMessage && canMutate && (
+                    {aiInsight.draftSupplementMessage && canMutate && supplementScope && (
                       <button
                         type="button"
                         onClick={() =>
                           onTransitionToSupplementRequest(
-                            scope,
+                            supplementScope,
                             aiInsight.draftSupplementMessage
                           )
                         }
@@ -1122,7 +1123,12 @@ export const EvidenceReviewViewer: React.FC<EvidenceReviewViewerProps> = ({
                 </button>
 
                 {/* Secondary & Additional Action Grid */}
-                <div className="grid grid-cols-4 gap-2">
+                {!supplementScope && (
+                  <p className="text-xs text-[#92400E]">
+                    Chưa xác định được kê khai của tệp này. Hãy gửi yêu cầu bổ sung từ dòng kê khai tương ứng.
+                  </p>
+                )}
+                <div className={`grid gap-2 ${supplementScope ? 'grid-cols-4' : 'grid-cols-3'}`}>
                   {/* Đang kiểm tra */}
                   <button
                     type="button"
@@ -1138,23 +1144,20 @@ export const EvidenceReviewViewer: React.FC<EvidenceReviewViewerProps> = ({
                   </button>
 
                   {/* Yêu cầu bổ sung (Transitions cleanly to modal with this evidence context) */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onTransitionToSupplementRequest({
-                        ...scope,
-                        evidenceId: evidence.id,
-                      });
-                    }}
-                    className={`h-[36px] px-2 rounded-[10px] text-[11.5px] font-bold inline-flex items-center justify-center gap-1 transition-colors border cursor-pointer ${
-                      currentEvidenceStatus === 'needs_supplement'
-                        ? 'bg-[#FEF6EB] border-[#FADDB6] text-[#B45309]'
-                        : 'bg-[#FEF6EB] hover:bg-[#FDE9CE] border-[#FADDB6] text-[#B45309]'
-                    }`}
-                  >
-                    <MessageSquareWarning size={13} />
-                    <span>Bổ sung</span>
-                  </button>
+                  {supplementScope && (
+                    <button
+                      type="button"
+                      onClick={() => onTransitionToSupplementRequest({ ...supplementScope, evidenceId: evidence.id })}
+                      className={`h-[36px] px-2 rounded-[10px] text-[11.5px] font-bold inline-flex items-center justify-center gap-1 transition-colors border cursor-pointer ${
+                        currentEvidenceStatus === 'needs_supplement'
+                          ? 'bg-[#FEF6EB] border-[#FADDB6] text-[#B45309]'
+                          : 'bg-[#FEF6EB] hover:bg-[#FDE9CE] border-[#FADDB6] text-[#B45309]'
+                      }`}
+                    >
+                      <MessageSquareWarning size={13} />
+                      <span>Bổ sung</span>
+                    </button>
+                  )}
 
                   {/* Không phù hợp */}
                   <button

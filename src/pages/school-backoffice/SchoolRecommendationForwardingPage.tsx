@@ -19,6 +19,7 @@ import {
 import {
   SchoolRecommendationQueue,
   getApplicationSchoolReviewUnitId,
+  getApplicationCriteriaSummary,
 } from '../../staff/schoolSelectors';
 import type { ApplicationReviewWorkspaceState } from '../../staff/reviewTypes';
 import { SchoolBatchHeader } from '../../widgets/school-backoffice/SchoolBatchHeader';
@@ -428,8 +429,17 @@ export const SchoolRecommendationForwardingPage: React.FC<
         : 'Có hồ sơ không thuộc thẩm quyền của đơn vị xét sơ tuyển.',
     });
 
+    const blocked = selectedAppsList.filter(app =>
+      getApplicationCriteriaSummary(app, schoolWorkspaces[app.applicationId]).supplementBlocker);
+    if (notForwarded && blocked.length) {
+      checks.push({
+        label: 'Còn yêu cầu bổ sung cần xử lý',
+        passed: false,
+        message: `Vui lòng xử lý bổ sung hoặc bỏ chọn hồ sơ ${blocked.map(app => app.applicationId).join(', ')}.`,
+      });
+    }
     return checks;
-  }, [selectedAppIds.length, decisionDoc, hasDoc, documentState, batchStatus, selectedAppsList, userUnitId]);
+  }, [selectedAppIds.length, decisionDoc, hasDoc, documentState, batchStatus, selectedAppsList, userUnitId, schoolWorkspaces]);
 
   const canForwardBatch = validationChecklist.every((c) => c.passed);
 

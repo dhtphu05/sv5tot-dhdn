@@ -48,7 +48,7 @@ test('a review-workspace save uses the active staff session', async (t) => {
 test('completion and criterion results are reported after the workspace save responds', () => {
   assert.match(
     coordination,
-    /\.then\(\s*\(\)\s*=>\s*onPersisted\?\.\(true\),\s*\(\)\s*=>\s*onPersisted\?\.\(false\)\s*\)/
+    /\.then\(\s*\(\)\s*=>\s*onPersisted\?\.\(true\),\s*\(error\)\s*=>\s*\{[\s\S]*?SCHOOL_SUPPLEMENT_[\s\S]*?setSchoolReviewAttempt\([\s\S]*?onPersisted\?\.\(false\);\s*\}\s*\)/
   );
 
   for (const handlerName of [
