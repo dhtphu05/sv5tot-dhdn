@@ -6,6 +6,7 @@ import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeSeasonRepository } from '../fakes/fakeSeasonRepository';
 import { SeasonService } from '../../src/modules/seasons/season.service';
+import { assertPortalSubmissionOpen } from '../../src/modules/domainPortal/domainPortal.submission';
 
 describe('Backend V2: Award Season Domain Service Unit Tests', () => {
   let fakeRepo: FakeSeasonRepository;
@@ -61,6 +62,33 @@ describe('Backend V2: Award Season Domain Service Unit Tests', () => {
     assert.equal(service.evaluateTimeline(extended, nextDay).isIndividualOpen, true);
     assert.equal(service.getApplicantSubmissionExtensionEnd({ ...season, isActive: false }), null);
     assert.equal(service.getApplicantSubmissionExtensionEnd({ ...season, code: '2026-2027' }), null);
+  });
+
+  it('honours the extended collective and White Bird cutoff through the last millisecond in Vietnam', async (t) => {
+    const end = new Date('2026-12-23T23:59:59.999+07:00');
+    const season = { ...await service.getActiveSeason(), collectiveSubmissionEnd: end };
+    t.mock.method(service, 'getActiveSeason', async () => season);
+    t.mock.timers.enable({ apis: ['Date'], now: end });
+    for (const track of ['COLLECTIVE', 'WHITE_BIRD'] as const) {
+      await assertPortalSubmissionOpen(service, track, season.id);
+    }
+    assert.equal(service.evaluateTimeline(season).isIndividualOpen, false);
+    assert.equal(service.evaluateTimeline(season).isSchoolForwardingOpen, false);
+    t.mock.timers.tick(1);
+    await assert.rejects(assertPortalSubmissionOpen(service, 'COLLECTIVE'), { code: 'COLLECTIVE_SUBMISSION_WINDOW_CLOSED' });
+    await assert.rejects(assertPortalSubmissionOpen(service, 'WHITE_BIRD'), {
+      code: 'WHITE_BIRD_SUBMISSION_WINDOW_CLOSED', message: /23\/12\/2026/,
+    });
+    await assert.rejects(assertPortalSubmissionOpen(service, 'WHITE_BIRD', '2024-2025'), { code: 'SEASON_NOT_ACTIVE' });
+  });
+
+  it('retains the normal White Bird cutoff in a season without the joint extension', async (t) => {
+    const season = { ...await service.getActiveSeason(), code: '2026-2027', collectiveSubmissionEnd: new Date('2027-12-25') };
+    t.mock.method(service, 'getActiveSeason', async () => season);
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-11-29T23:59:59.999+07:00') });
+    await assertPortalSubmissionOpen(service, 'WHITE_BIRD');
+    t.mock.timers.tick(1);
+    await assert.rejects(assertPortalSubmissionOpen(service, 'WHITE_BIRD'), { code: 'WHITE_BIRD_SUBMISSION_WINDOW_CLOSED' });
   });
 
   it('evaluates school forwarding window after student submission closes', async () => {
