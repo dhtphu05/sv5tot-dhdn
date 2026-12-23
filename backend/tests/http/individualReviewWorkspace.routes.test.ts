@@ -201,6 +201,61 @@ describe('Individual review workspace stages', () => {
     });
   }
 
+  function recordCriterion(id: string, criterionId: string) {
+    return fetch(`${baseUrl}/school-review/applications/${id}/criteria`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer review-workspace-test-SCHOOL_OFFICER', 'content-type': 'application/json' },
+      body: JSON.stringify({ criterionId, status: 'reviewed' }),
+    });
+  }
+
+  it('rejects direct judgments for another school', async () => {
+    const id = 'WORKSPACE-DIRECT-OTHER-UNIT';
+    const { staff } = seedPending(id, 'active');
+    staff.schoolReviewUnitId = 'unit-other';
+    assert.equal((await recordCriterion(id, 'academic')).status, 403);
+  });
+
+  it('blocks only the pending criterion on direct judgments', async () => {
+    const id = 'WORKSPACE-DIRECT-CRITERIA';
+    const { staff } = seedPending(id, 'open');
+    staff.criteriaReview = [
+      { criterionId: 'volunteer', status: 'needs_supplement' },
+      { criterionId: 'academic', status: 'not_reviewed' },
+    ];
+    const before = structuredClone(staff);
+    const response = await recordCriterion(id, 'volunteer');
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).errorCode, 'SCHOOL_SUPPLEMENT_PENDING');
+    assert.deepEqual(portalState.individualStaffRecords.find(row => row.applicationId === id), before);
+    const other = await recordCriterion(id, 'academic');
+    assert.equal(other.status, 200);
+    const { data } = await other.json();
+    assert.equal(data.schoolPreliminaryStatus, 'supplement_requested');
+    assert.equal(data.criteriaReview[0].status, 'needs_supplement');
+    assert.equal(data.criteriaReview[1].status, 'reviewed');
+  });
+
+  it('permits a direct judgment on a reply but requires acknowledgement to finish the review', async () => {
+    const id = 'WORKSPACE-DIRECT-RETURNED';
+    const { staff, student } = seedPending(id, 'active');
+    const reply = { ...pendingVolunteer, status: 'completed', staffStatus: 'student_returned',
+      responses: [{ id: 'response', respondedAt: '2026-12-19T09:16:00Z' }] };
+    staff.criteriaReview = [{ criterionId: 'volunteer', status: 'supplement_returned' }];
+    staff.schoolPreliminaryStatus = 'supplement_returned';
+    staff.workspaceState.supplementRequests = [reply];
+    student.supplementRequests = [reply];
+    const response = await recordCriterion(id, 'volunteer');
+    assert.equal(response.status, 200);
+    const { data } = await response.json();
+    assert.equal(data.schoolPreliminaryStatus, 'supplement_returned');
+    assert.deepEqual(data.workspaceState.supplementRequests, [reply]);
+    assert.deepEqual(portalState.studentApplications[id].supplementRequests, [reply]);
+    const complete = await schoolAction(id, 'complete');
+    assert.equal(complete.status, 409);
+    assert.equal((await complete.json()).errorCode, 'SCHOOL_SUPPLEMENT_REVIEW_REQUIRED');
+  });
+
   for (const status of ['active', 'open']) {
     for (const action of ['criterion', 'completion', 'map', 'workflow', 'complete', 'forward']) {
       it(`rejects ${action} against a saved ${status} whole-criterion request despite a stale client`, async () => {
