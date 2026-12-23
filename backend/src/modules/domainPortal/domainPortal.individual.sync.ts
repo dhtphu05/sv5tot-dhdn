@@ -450,13 +450,28 @@ export function countWaitingSupplements(student: unknown, staff?: unknown): numb
 }
 
 // Keep both IDs in server snapshots for older student forms and recall verification.
-export function schoolRecordForDisplay(record: Record<string, any>) {
+export function schoolRecordForDisplay(
+  record: Record<string, any>, submittedRequests: unknown = record.studentApplication?.supplementRequests
+) {
   if (record.currentReviewStage !== 'SCHOOL') return record;
   const project = (copy: Record<string, any>) => Array.isArray(copy?.supplementRequests)
     ? { ...copy, supplementRequests: schoolRequestsForDisplay(copy.supplementRequests) } : copy;
+  const ws = record.workspaceState;
+  const staffRequests = Array.isArray(ws?.supplementRequests) ? ws.supplementRequests : [];
+  const existing = new Set(staffRequests.map((r: SupplementRow) => r.id));
+  // Include requests that can block a save, even if the staff snapshot missed
+  // the original send. Do not import student-only historical returns for review.
+  const requests = Array.isArray(submittedRequests) && submittedRequests.length
+    ? mergeSavedSchoolSupplementRequests([], staffRequests, submittedRequests).filter(r =>
+        existing.has(r.id) || (r.originatingReviewStage !== 'CITY' &&
+          (isWaiting(r) || r.resolutionStatus === 'CANCELLED')))
+    : staffRequests;
   return {
     ...record,
-    workspaceState: project(record.workspaceState),
+    workspaceState: requests.length ? {
+      applicationId: record.applicationId, reviewStage: 'SCHOOL', scopeRecords: {},
+      criterionCompletedMap: {}, historyEvents: [], ...ws, supplementRequests: schoolRequestsForDisplay(requests),
+    } : ws,
     studentApplication: project(record.studentApplication),
   };
 }

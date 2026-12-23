@@ -405,7 +405,7 @@ export const SupplementRequestFormModal: React.FC<
                   disabled={isSubmitting}
                   onClick={handleRevoke}
                   className="h-[38px] px-3.5 rounded-[12px] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] font-semibold text-[12.5px] inline-flex items-center gap-1.5 cursor-pointer transition-colors border border-[#FECACA]"
-                  title="Thu hồi yêu cầu bổ sung và chuyển lại về trạng thái Chưa xét"
+                  title="Thu hồi yêu cầu bổ sung này"
                 >
                   <RotateCcw size={13.5} />
                   <span>{isSubmitting ? 'Đang thu hồi…' : 'Thu hồi yêu cầu bổ sung'}</span>

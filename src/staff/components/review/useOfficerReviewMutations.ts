@@ -15,7 +15,7 @@ import { isBackendMode } from '../../../shared/config/executionMode';
  */
 
 import { useCallback, useRef } from 'react';
-import { isReturnedSchoolSupplement } from '../../reviewSelectors';
+import { isReturnedSchoolSupplement, isWaitingSchoolSupplement } from '../../reviewSelectors';
 import { CriterionDefinition } from '../../../tokens';
 import { StaffApplicationRecord, StaffUser } from '../../types';
 import { ReviewStage } from '../../schoolReviewTypes';
@@ -440,15 +440,25 @@ export function useOfficerReviewMutations({
     [effectiveCanMutate, onMutateWorkspaceState, currentUser, showToast]
   );
 
+  const canConclude = useCallback((critId: CriterionDefinition['id']) => {
+    if (!effectiveCanMutate) return false;
+    if (isSchoolStage && workspaceState.supplementRequests?.some(r =>
+      r.criterionId === critId && isWaitingSchoolSupplement(workspaceState, r))) {
+      showToast('Vui lòng chờ sinh viên bổ sung hoặc thu hồi yêu cầu trước khi kết luận tiêu chí.');
+      return false;
+    }
+    return true;
+  }, [effectiveCanMutate, isSchoolStage, workspaceState, showToast]);
+
   const handleCompleteCriterion = useCallback(
     (critId: CriterionDefinition['id']) => {
-      if (!effectiveCanMutate) return;
+      if (!canConclude(critId)) return;
       onMutateWorkspaceState((prevWs) =>
         buildCompleteCriterionMutation(prevWs, critId, currentUser)
       );
       showToast(`Đã đánh dấu hoàn tất kiểm tra Tiêu chí ${critId}.`);
     },
-    [effectiveCanMutate, onMutateWorkspaceState, currentUser, showToast]
+    [canConclude, onMutateWorkspaceState, currentUser, showToast]
   );
 
   const handleConfirmCompleteApplicationReview = useCallback((): boolean => {
@@ -478,7 +488,7 @@ export function useOfficerReviewMutations({
       conclusion: CriterionConclusionOutcome,
       reason?: string
     ) => {
-      if (!effectiveCanMutate) return;
+      if (!canConclude(critId)) return;
       const successMessage = conclusion === 'pass'
         ? `Đã ghi nhận kết luận: Đạt tiêu chí ${critId}.`
         : `Đã ghi nhận kết luận: Không đạt tiêu chí ${critId}.`;
@@ -489,7 +499,7 @@ export function useOfficerReviewMutations({
         }
       );
     },
-    [effectiveCanMutate, onMutateWorkspaceState, currentUser, effectiveStage, showToast]
+    [canConclude, onMutateWorkspaceState, currentUser, effectiveStage, showToast]
   );
 
   const handleRevokeCriterionConclusion = useCallback(

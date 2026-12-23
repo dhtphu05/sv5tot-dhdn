@@ -1021,12 +1021,26 @@ describe('5TOT ĐHĐN — Dual-Mode Architecture & Real Backend E2E Suite', () =
       email: 'canbo.due@udn.vn',
       preferredTrack: 'STAFF',
     });
-    await services.schoolReview.completeSchoolPreliminaryReview({
-      applicationId: studentApp.applicationId,
-      recommendation: 'recommended',
+    const completeReview = () => services.schoolReview.completeSchoolPreliminaryReview({
+      applicationId: studentApp.applicationId, recommendation: 'recommended', actor: schoolActor,
       summaryNote: 'Hồ sơ đầy đủ minh chứng hợp lệ theo QĐ 12/ĐHĐN-HSV.',
-      actor: schoolActor,
     });
+    await assert.rejects(completeReview, { code: 'SCHOOL_SUPPLEMENT_REVIEW_REQUIRED' });
+    const path = `/api/v2/portal/individual/applications/${studentApp.applicationId}/review-workspace`;
+    const { data: returned } = await apiRequest<typeof schoolWsRes>(path);
+    assert.equal(returned.workspace.supplementRequests[0].staffStatus, 'student_returned');
+    const { buildRecordCriterionConclusionMutation } = await import('../entities/review/officerReviewMutators');
+    const { STAFF_DEMO_USERS } = await import('../staff/fixtures/staffDataset');
+    const { nextWorkspace } = buildRecordCriterionConclusionMutation(
+      returned.workspace, 'volunteer', 'pass', undefined,
+      { ...STAFF_DEMO_USERS.SCHOOL_OFFICER, id: schoolActor.id, fullName: schoolActor.name, schoolReviewUnitId: 'unit-due' },
+      'SCHOOL'
+    );
+    await apiRequest(path, { method: 'PUT', body: { workspaceState: nextWorkspace, workflowStatus: 'under_review' } });
+    const { data: reviewed } = await apiRequest<typeof schoolWsRes>(path);
+    assert.equal(reviewed.workspace.supplementRequests[0].staffStatus, 'resumed_review');
+    assert.equal(reviewed.workspace.supplementRequests[0].id, supplement.id);
+    await completeReview();
 
     const forwarded = await services.schoolReview.forwardSchoolApplicationToCity({
       applicationId: studentApp.applicationId,

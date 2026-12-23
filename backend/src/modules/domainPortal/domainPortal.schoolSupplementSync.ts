@@ -62,7 +62,10 @@ export function mergeSavedSchoolSupplementRequests(
       const saved = requests.get(request.id);
       const newerReply = saved?.staffStatus === 'student_returned' && request.staffStatus === 'resumed_review' &&
         Array.isArray(saved.responses) && saved.responses.length && !hasSeenReturn(saved, request);
-      if (!newerReply && (!saved || lifecycleRank(request) >= lifecycleRank(saved))) {
+      const additionalReply = saved?.staffStatus === 'resumed_review' && request.staffStatus === 'student_returned' &&
+        !saved.resolutionStatus && Array.isArray(request.responses) && request.responses.some(reply => reply?.id) &&
+        !hasSeenReturn(request, saved) && (!Array.isArray(saved.responses) || !saved.responses.length || hasSeenReturn(saved, request));
+      if (!newerReply && (additionalReply || !saved || lifecycleRank(request) >= lifecycleRank(saved))) {
         const keepReplies = Array.isArray(saved?.responses) && saved.responses.length &&
           (!Array.isArray(request.responses) || !request.responses.length || !hasSeenReturn(saved, request));
         requests.set(request.id, {

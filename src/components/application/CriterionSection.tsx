@@ -29,7 +29,7 @@ export interface CriterionSectionProps {
   onAddDeclaration?: (reqId: string, newDecl: ApplicationDeclaration) => void;
   onDeleteDeclaration?: (reqId: string, declId: string) => void;
   onOpenRegulation: (criterionId: string, sectionId?: string) => void;
-  onInspectEvidence: (file: ApplicationEvidence) => void;
+  onInspectEvidence: (file: ApplicationEvidence, requirement: ApplicationRequirement) => void;
   onAddEvidence?: (reqId: string, declId: string, files: FileList | File[]) => void;
   onDeleteEvidence?: (reqId: string, declId: string, fileId: string) => void;
   onOpenAddDeclaration?: (reqId: string) => void;
@@ -383,7 +383,7 @@ export const CriterionSection: React.FC<CriterionSectionProps> = ({
                                 onAddDeclaration={onAddDeclaration}
                                 onDeleteDeclaration={onDeleteDeclaration}
                                 onOpenRegulation={onOpenRegulation}
-                                onInspectEvidence={onInspectEvidence}
+                                onInspectEvidence={(file) => onInspectEvidence(file, req)}
                                 onAddEvidence={onAddEvidence}
                                 onDeleteEvidence={onDeleteEvidence}
                                 onOpenAddDeclaration={onOpenAddDeclaration}
@@ -429,7 +429,7 @@ export const CriterionSection: React.FC<CriterionSectionProps> = ({
                     onAddDeclaration={onAddDeclaration}
                     onDeleteDeclaration={onDeleteDeclaration}
                     onOpenRegulation={onOpenRegulation}
-                    onInspectEvidence={onInspectEvidence}
+                    onInspectEvidence={(file) => onInspectEvidence(file, req)}
                     onAddEvidence={onAddEvidence}
                     onDeleteEvidence={onDeleteEvidence}
                     onOpenAddDeclaration={onOpenAddDeclaration}

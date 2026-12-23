@@ -174,6 +174,175 @@ describe('Individual review workspace stages', () => {
     assert.equal(record?.supplementSummary?.activeStatus, 'waiting_student');
   });
 
+  const pendingVolunteer = {
+    id: 'school-request', status: 'active', staffStatus: 'waiting_student',
+    criterionId: 'volunteer', requirementId: 'volunteer', originatingReviewStage: 'SCHOOL',
+  };
+  const grade = { stage: 'SCHOOL', conclusion: 'pass', concludedAt: '22/12/2026 · 20:27' };
+
+  function seedPending(id: string, status: string) {
+    seed(id, 'SCHOOL');
+    const student = portalState.studentApplications[id];
+    const staff = portalState.individualStaffRecords.find(row => row.applicationId === id)!;
+    staff.workflowStatus = 'under_review';
+    staff.schoolPreliminaryStatus = 'supplement_requested';
+    staff.workspaceState.criterionCompletedMap = { ...fiveCriteria, volunteer: false };
+    const request = { ...pendingVolunteer, status };
+    student.supplementRequests = status === 'active' ? [request] : [];
+    staff.workspaceState.supplementRequests = status === 'open' ? [request] : [];
+    return { student, staff };
+  }
+
+  function schoolAction(id: string, action: 'complete' | 'forward') {
+    return fetch(`${baseUrl}/school-review/applications/${id}/${action}`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer review-workspace-test-SCHOOL_OFFICER', 'content-type': 'application/json' },
+      body: JSON.stringify({ recommendation: 'recommended' }),
+    });
+  }
+
+  it('after a rejected save both the compact school queue and detail expose the exact missing request', async () => {
+    const id = 'WORKSPACE-RECOVER-PENDING';
+    const { staff } = seedPending(id, 'active');
+    assert.equal((await schoolAction(id, 'complete')).status, 409);
+    const headers = { authorization: 'Bearer review-workspace-test-SCHOOL_OFFICER' };
+    const queue = await fetch(baseUrl + '/school-review/applications?view=summary', { headers });
+    assert.equal(queue.status, 200);
+    const row = (await queue.json()).data.find((record: { applicationId: string }) => record.applicationId === id);
+    assert.equal(row.studentApplication, undefined);
+    assert.deepEqual(row.workspaceState.supplementRequests.map((r: { id: string }) => r.id), [pendingVolunteer.id]);
+    const detail = await fetch(baseUrl + '/individual/applications/' + id + '/review-workspace', { headers });
+    assert.equal(detail.status, 200);
+    assert.deepEqual((await detail.json()).data.workspaceState.supplementRequests, row.workspaceState.supplementRequests);
+    assert.deepEqual(staff.workspaceState.supplementRequests, []);
+  });
+
+  function recordCriterion(id: string, criterionId: string) {
+    return fetch(`${baseUrl}/school-review/applications/${id}/criteria`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer review-workspace-test-SCHOOL_OFFICER', 'content-type': 'application/json' },
+      body: JSON.stringify({ criterionId, status: 'reviewed' }),
+    });
+  }
+
+  it('rejects direct judgments for another school', async () => {
+    const id = 'WORKSPACE-DIRECT-OTHER-UNIT';
+    const { staff } = seedPending(id, 'active');
+    staff.schoolReviewUnitId = 'unit-other';
+    assert.equal((await recordCriterion(id, 'academic')).status, 403);
+  });
+
+  it('blocks only the pending criterion on direct judgments', async () => {
+    const id = 'WORKSPACE-DIRECT-CRITERIA';
+    const { staff } = seedPending(id, 'open');
+    staff.criteriaReview = [
+      { criterionId: 'volunteer', status: 'needs_supplement' },
+      { criterionId: 'academic', status: 'not_reviewed' },
+    ];
+    const before = structuredClone(staff);
+    const response = await recordCriterion(id, 'volunteer');
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).errorCode, 'SCHOOL_SUPPLEMENT_PENDING');
+    assert.deepEqual(portalState.individualStaffRecords.find(row => row.applicationId === id), before);
+    const other = await recordCriterion(id, 'academic');
+    assert.equal(other.status, 200);
+    const { data } = await other.json();
+    assert.equal(data.schoolPreliminaryStatus, 'supplement_requested');
+    assert.equal(data.criteriaReview[0].status, 'needs_supplement');
+    assert.equal(data.criteriaReview[1].status, 'reviewed');
+  });
+
+  it('permits a direct judgment on a reply but requires acknowledgement to finish the review', async () => {
+    const id = 'WORKSPACE-DIRECT-RETURNED';
+    const { staff, student } = seedPending(id, 'active');
+    const reply = { ...pendingVolunteer, status: 'completed', staffStatus: 'student_returned',
+      responses: [{ id: 'response', respondedAt: '2026-12-19T09:16:00Z' }] };
+    staff.criteriaReview = [{ criterionId: 'volunteer', status: 'supplement_returned' }];
+    staff.schoolPreliminaryStatus = 'supplement_returned';
+    staff.workspaceState.supplementRequests = [reply];
+    student.supplementRequests = [reply];
+    const response = await recordCriterion(id, 'volunteer');
+    assert.equal(response.status, 200);
+    const { data } = await response.json();
+    assert.equal(data.schoolPreliminaryStatus, 'supplement_returned');
+    assert.deepEqual(data.workspaceState.supplementRequests, [reply]);
+    assert.deepEqual(portalState.studentApplications[id].supplementRequests, [reply]);
+    const complete = await schoolAction(id, 'complete');
+    assert.equal(complete.status, 409);
+    assert.equal((await complete.json()).errorCode, 'SCHOOL_SUPPLEMENT_REVIEW_REQUIRED');
+  });
+
+  for (const status of ['active', 'open']) {
+    for (const action of ['criterion', 'completion', 'map', 'workflow', 'complete', 'forward']) {
+      it(`rejects ${action} against a saved ${status} whole-criterion request despite a stale client`, async () => {
+        const id = `WORKSPACE-PENDING-${action}-${status}`;
+        const before = structuredClone(seedPending(id, status));
+        const response = action === 'complete' || action === 'forward'
+          ? await schoolAction(id, action)
+          : await sync(id, 'SCHOOL_OFFICER', 'SCHOOL', {
+              workflowStatus: action === 'workflow' ? 'review_completed' : 'under_review',
+              workspaceState: {
+                reviewStage: 'SCHOOL',
+                criterionCompletedMap: action === 'map' ? fiveCriteria : before.staff.workspaceState.criterionCompletedMap,
+                criterionConclusions: action === 'criterion' ? { volunteer: grade } : {},
+                completedAt: action === 'completion' ? grade.concludedAt : undefined,
+                supplementRequests: [{ ...pendingVolunteer, status: 'completed', staffStatus: 'closed' }],
+              },
+            });
+        assert.equal(response.status, 409);
+        assert.equal((await response.json()).errorCode, 'SCHOOL_SUPPLEMENT_PENDING');
+        assert.deepEqual(portalState.studentApplications[id], before.student);
+        assert.deepEqual(portalState.individualStaffRecords.find(row => row.applicationId === id), before.staff);
+      });
+    }
+  }
+
+  for (const action of ['complete', 'forward'] as const) {
+    it(`checks the school unit before ${action} and permits a resolved supplement`, async () => {
+      const id = 'WORKSPACE-SCHOOL-ACTION-' + action;
+      const { staff, student } = seedPending(id, 'active');
+      staff.schoolReviewUnitId = 'unit-other';
+      assert.equal((await schoolAction(id, action)).status, 403);
+      staff.schoolReviewUnitId = 'unit-ued';
+      staff.workspaceState.criterionCompletedMap = fiveCriteria;
+      student.supplementRequests = [{ ...pendingVolunteer, status: 'completed', staffStatus: 'resumed_review' }];
+      assert.equal((await schoolAction(id, action)).status, 200);
+    });
+  }
+
+  it('preserves a past school grade when saving another criterion, but blocks changing the pending one', async () => {
+    const id = 'WORKSPACE-HISTORICAL-GRADE';
+    const { staff } = seedPending(id, 'open');
+    staff.workspaceState.criterionCompletedMap = fiveCriteria;
+    staff.workspaceState.criterionConclusions = { volunteer: grade };
+    const save = (volunteer: typeof grade) => sync(id, 'SCHOOL_OFFICER', 'SCHOOL', {
+      workflowStatus: 'under_review',
+      workspaceState: { ...staff.workspaceState, criterionConclusions: { volunteer, academic: grade } },
+    });
+    const response = await save(grade);
+    assert.equal(response.status, 200);
+    const { data } = await response.json();
+    assert.equal(data.supplementSummary.activeStatus, 'waiting_student');
+    assert.equal(data.schoolPreliminaryStatus, 'supplement_requested');
+    assert.deepEqual(data.workspaceState.criterionConclusions, { volunteer: grade, academic: grade });
+    assert.equal((await save({ ...grade, conclusion: 'fail' })).status, 409);
+  });
+
+  it('does not treat a cancelled or city request as a pending school request', async () => {
+    const id = 'WORKSPACE-NON-SCHOOL-PENDING';
+    seed(id, 'SCHOOL');
+    portalState.studentApplications[id].supplementRequests = [
+      { ...pendingVolunteer, resolutionStatus: 'CANCELLED' },
+      { ...pendingVolunteer, id: 'city', originatingReviewStage: 'CITY' },
+    ];
+    const response = await sync(id, 'SCHOOL_OFFICER', 'SCHOOL', {
+      workspaceState: { reviewStage: 'SCHOOL', criterionCompletedMap: fiveCriteria,
+        criterionConclusions: { volunteer: grade }, completedAt: grade.concludedAt },
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).data.schoolPreliminaryStatus, 'preliminary_completed');
+  });
+
   for (const final of [false, true]) {
     it('acknowledges only the saved school return on ' + (final ? 'final completion' : 'criterion grade'), async () => {
       const id = 'WORKSPACE-RETURNED-' + final;
@@ -183,12 +352,13 @@ describe('Individual review workspace stages', () => {
       const reply = { id: 'real-reply', attachedEvidenceIds: ['new-file'], respondedAt: '2026-12-19T09:16:00Z' };
       const returned = { id: 'req1', criterionId: 'academic', status: 'active', originatingReviewStage: 'SCHOOL',
         staffStatus: 'student_returned', responses: [reply], studentExplanation: 'sent' };
-      const waiting = { ...returned, id: 'req2', status: 'active', staffStatus: 'waiting_student', responses: [] };
+      const waiting = { ...pendingVolunteer, id: 'req2', responses: [] };
       const requests = final ? [returned] : [returned, waiting];
       app.supplementRequests = requests;
       app.pendingRevision = { criteria: ['draft'] };
       staff.workspaceState.supplementRequests = requests;
       const now = '22/12/2026 · 20:27';
+      if (!final) staff.workspaceState.criterionConclusions = { volunteer: grade };
       const workspaceState = {
         reviewStage: 'SCHOOL', criterionCompletedMap: fiveCriteria,
         criterionConclusions: Object.fromEntries(Object.keys(fiveCriteria)

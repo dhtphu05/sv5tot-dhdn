@@ -72,6 +72,8 @@ export const ManualCriterionConclusionBar: React.FC<
         : 'pass'
       : undefined);
   const hasConclusion = Boolean(currentConclusion);
+  const waiting = isSchoolStage && assessment.hasActiveSupplement;
+  const rechecking = isSchoolStage && assessment.hasReturnedSupplement;
 
   const [isReasonOpen, setIsReasonOpen] = useState(false);
   const [reasonDraft, setReasonDraft] = useState(
@@ -82,7 +84,7 @@ export const ManualCriterionConclusionBar: React.FC<
 
   const handleSelectConclusion = (outcome: CriterionConclusionOutcome) => {
     if (!canMutate) return;
-    if (currentConclusion === outcome) {
+    if (currentConclusion === outcome && !rechecking) {
       onRevokeConclusion(criterionId);
       setIsReasonOpen(false);
       return;
@@ -194,7 +196,11 @@ export const ManualCriterionConclusionBar: React.FC<
 
         {/* Right Side: Human Action Decision Buttons */}
         <div className="flex items-center gap-2 shrink-0 self-end lg:self-center">
-          {canMutate ? (
+          {canMutate && waiting ? (
+            <span className="text-[12.5px] font-semibold text-amber-800">
+              Chờ sinh viên bổ sung hoặc thu hồi yêu cầu trước khi kết luận.
+            </span>
+          ) : canMutate ? (
             <>
               {/* Pass Button */}
               <button
@@ -208,7 +214,7 @@ export const ManualCriterionConclusionBar: React.FC<
                 title="Xác nhận đạt tiêu chí này"
               >
                 <Check size={14} className="stroke-[3]" />
-                <span>Đạt tiêu chí</span>
+                <span>{rechecking ? 'Xác nhận lại Đạt' : 'Đạt tiêu chí'}</span>
               </button>
 
               {/* Fail Button */}
@@ -223,7 +229,7 @@ export const ManualCriterionConclusionBar: React.FC<
                 title="Xác nhận không đạt tiêu chí này"
               >
                 <X size={14} className="stroke-[3]" />
-                <span>Không đạt tiêu chí</span>
+                <span>{rechecking ? 'Xác nhận lại Không đạt' : 'Không đạt tiêu chí'}</span>
               </button>
 
               {/* Revoke / Undo Conclusion */}
@@ -248,7 +254,7 @@ export const ManualCriterionConclusionBar: React.FC<
       </div>
 
       {/* Optional Reason Prompt Modal / Accordion when marking "Không đạt" */}
-      {isReasonOpen && canMutate && (
+      {isReasonOpen && canMutate && !waiting && (
         <div className="mt-3 p-3 bg-white rounded-[10px] border border-[#FECACA] shadow-xs flex flex-col sm:flex-row items-start sm:items-center gap-2.5">
           <div className="flex-1 w-full">
             <label className="block text-[11.5px] font-bold text-[#991B1B] mb-1">

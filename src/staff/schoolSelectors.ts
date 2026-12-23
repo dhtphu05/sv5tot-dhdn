@@ -29,6 +29,8 @@ import {
 import {
   getDeclarationsForRequirement,
   getScopeKey,
+  isReturnedSchoolSupplement,
+  isWaitingSchoolSupplement,
 } from './reviewSelectors';
 
 // =============================================================================
@@ -476,12 +478,15 @@ export function validateSchoolApplicationCompletion(
 
   // Active supplements check
   const activeSupplements = workspace.supplementRequests.filter(
-    (s) => s.status === 'active' && s.staffStatus === 'waiting_student'
+    (s) => isWaitingSchoolSupplement(workspace, s)
   );
   if (activeSupplements.length > 0) {
     blockingReasons.push(
       `Còn ${activeSupplements.length} yêu cầu bổ sung đang chờ sinh viên phản hồi.`
     );
+  }
+  if (workspace.supplementRequests.some(s => isReturnedSchoolSupplement(workspace, s))) {
+    blockingReasons.push(SCHOOL_SUPPLEMENT_RETURNED_LABEL);
   }
 
   const canComplete = blockingReasons.length === 0 && completedCriteriaCount === 5;
@@ -547,10 +552,12 @@ export function validateSchoolRecommendationEligibility(
   // 4. Pending supplements check
   if (workspace) {
     const activeWaiting = workspace.supplementRequests?.filter(
-      (s) => s.status === 'active' && s.staffStatus === 'waiting_student'
+      (s) => isWaitingSchoolSupplement(workspace, s)
     ) || [];
     if (activeWaiting.length > 0) {
       blockingReasons.push(`Còn ${activeWaiting.length} yêu cầu bổ sung đang chờ sinh viên phản hồi.`);
+    } else if (workspace.supplementRequests?.some(s => isReturnedSchoolSupplement(workspace, s))) {
+      blockingReasons.push(SCHOOL_SUPPLEMENT_RETURNED_LABEL);
     }
   }
 
@@ -695,6 +702,7 @@ export interface ApplicationCriteriaSummary {
   unreviewedCount: number;
   reviewedCount: number;
   allPassed: boolean;
+  supplementBlocker?: string;
   statusBadgeText: string;
 }
 
@@ -729,11 +737,12 @@ export function getApplicationCriteriaSummary(
         (r) => r.criterionId === cid
       );
       const critSupplements = (workspace.supplementRequests || []).filter(
-        (s) => s.criterionId === cid && s.status === 'active'
+        (s) => s.criterionId === cid &&
+          (isWaitingSchoolSupplement(workspace, s) || isReturnedSchoolSupplement(workspace, s))
       );
 
       if (critSupplements.length > 0) {
-        const stillWaitingForStudent = critSupplements.some((s) => s.staffStatus !== 'student_returned');
+        const stillWaitingForStudent = critSupplements.some((s) => isWaitingSchoolSupplement(workspace, s));
         return {
           criterionId: cid,
           criterionNumber: crit.number,
@@ -883,7 +892,16 @@ export function getApplicationCriteriaSummary(
   const supplementCount = items.filter((i) => i.status === 'supplement').length;
   const unreviewedCount = items.filter((i) => i.status === 'unreviewed').length;
   const reviewedCount = 5 - unreviewedCount;
-  const allPassed = passedCount === 5;
+  const active = application.supplementSummary?.activeStatus;
+  const hasReturned = items.some(item => item.statusLabel === SCHOOL_SUPPLEMENT_RETURNED_LABEL) ||
+    (active === 'student_returned' && !workspace?.supplementRequests?.length);
+  const transferred = application.schoolReviewSummary?.isForwardedToCity ||
+    application.schoolPreliminaryStatus === 'forwarded_to_city' || application.currentReviewStage === 'CITY' ||
+    application.currentReviewStage === 'COMPLETED';
+  const supplementBlocker = transferred ? undefined
+    : supplementCount > 0 || active === 'waiting_student' ? 'Chờ sinh viên bổ sung'
+    : hasReturned ? SCHOOL_SUPPLEMENT_RETURNED_LABEL : undefined;
+  const allPassed = passedCount === 5 && !supplementBlocker;
 
   let statusBadgeText = 'Chưa xét sơ (0/5)';
   if (allPassed) {
@@ -892,8 +910,8 @@ export function getApplicationCriteriaSummary(
     statusBadgeText = `Đạt ${passedCount}/5 (${failedCount} Chưa đạt)`;
   } else if (supplementCount > 0) {
     statusBadgeText = `Đạt ${passedCount}/5 (${supplementCount} Cần bổ sung)`;
-  } else if (items.some((item) => item.statusLabel === SCHOOL_SUPPLEMENT_RETURNED_LABEL)) {
-    statusBadgeText = `Đạt ${passedCount}/5 (${SCHOOL_SUPPLEMENT_RETURNED_LABEL})`;
+  } else if (supplementBlocker) {
+    statusBadgeText = `Đạt ${passedCount}/5 (${supplementBlocker})`;
   } else if (reviewedCount > 0) {
     statusBadgeText = `Đã xét ${reviewedCount}/5 tiêu chí`;
   }
@@ -906,6 +924,7 @@ export function getApplicationCriteriaSummary(
     unreviewedCount,
     reviewedCount,
     allPassed,
+    supplementBlocker,
     statusBadgeText,
   };
 }

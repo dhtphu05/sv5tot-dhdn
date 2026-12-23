@@ -368,7 +368,7 @@ export const SharedStudentDossier: React.FC<SharedStudentDossierProps> = ({
                 onAddDeclaration={onAddDeclaration}
                 onDeleteDeclaration={onDeleteDeclaration}
                 onOpenRegulation={onOpenRegulation}
-                onInspectEvidence={(file) => onInspectEvidence(file)}
+                onInspectEvidence={(file, req) => onInspectEvidence(file, presentationMode === 'school_review' ? req : undefined)}
                 onAddEvidence={onAddEvidence}
                 onDeleteEvidence={onDeleteEvidence}
                 onOpenAddDeclaration={onOpenAddDeclaration}

@@ -346,3 +346,33 @@ test('repaired return restores only its verified school grade and never masks a 
   assert.deepEqual(reviewedSchoolCriteria(criteria, completedSchool, previous, next), [{ ...academic, status: 'reviewed' }, other]);
   assert.deepEqual(reviewedSchoolCriteria(criteria, completedSchool, previous, [...next, { ...target, id: 'another' }]), criteria);
 });
+
+test('a school officer can see a missing open request and confirm its recall without reviving history', () => {
+  const workspaceState = { supplementRequests: [target] };
+  const parent = { ...target, id: 'parent', requirementId: 'academic', declarationId: undefined };
+  const historical = { ...target, id: 'old', status: 'completed', staffStatus: 'student_returned' };
+  const otherStage = { ...parent, id: 'outside', originatingReviewStage: 'CITY' };
+  for (const request of [parent, { ...parent, status: 'completed', staffStatus: 'closed', resolutionStatus: 'CANCELLED' }]) {
+    const record = { currentReviewStage: 'SCHOOL', workspaceState,
+      studentApplication: { supplementRequests: [request, historical, otherStage] } };
+    const view = schoolRecordForDisplay(record);
+    assert.deepEqual(view.workspaceState.supplementRequests, [target, request]);
+    assert.deepEqual(workspaceState.supplementRequests, [target]);
+    assert.deepEqual(schoolRecordForDisplay({ ...record, currentReviewStage: 'CITY' }).workspaceState, workspaceState);
+  }
+});
+
+test('a new student response remains pending regardless of which saved snapshot is loaded first', () => {
+  const reviewed = { ...target, status: 'completed', staffStatus: 'resumed_review', responses: [
+    { id: 'first', respondedAt: '2026-12-14T00:00:00Z' },
+  ] };
+  const returned = { ...reviewed, staffStatus: 'student_returned', responses: [
+    ...reviewed.responses, { id: 'next', respondedAt: '2026-12-22T00:00:00Z', attachedEvidenceIds: ['new-file'] },
+  ] };
+  for (const pair of [[reviewed, returned], [returned, reviewed]]) {
+    const [merged] = mergeSavedSchoolSupplementRequests([], [pair[0]], [pair[1]]);
+    assert.equal(merged.staffStatus, 'student_returned');
+    assert.deepEqual(merged.responses, returned.responses);
+  }
+  assert.deepEqual(mergeSavedSchoolSupplementRequests([], [reviewed], [{ ...reviewed, staffStatus: 'student_returned' }]), [reviewed]);
+});

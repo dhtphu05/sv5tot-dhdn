@@ -769,8 +769,17 @@ export function evaluateCriterionAssessment(
     evaluateRequirementGroupAssessment(workspace, g, studentApp, criterionId)
   );
 
-  const hasActiveSupplement = groupAssessments.some((g) => g.hasActiveSupplement);
-  const hasReturnedSupplement = groupAssessments.some((g) => g.hasReturnedSupplement);
+  // A request for the whole criterion has no declaration row. Its lifecycle
+  // also outlives individual row statuses cached by older clients.
+  const schoolRequests = workspace.reviewStage === 'SCHOOL' && workspace.supplementRequests?.length
+    ? workspace.supplementRequests.filter(r => r.criterionId === criterionId)
+    : undefined;
+  const hasActiveSupplement = schoolRequests?.length
+    ? schoolRequests.some(r => isWaitingSchoolSupplement(workspace, r))
+    : groupAssessments.some((g) => g.hasActiveSupplement);
+  const hasReturnedSupplement = schoolRequests?.length
+    ? schoolRequests.some(r => isReturnedSchoolSupplement(workspace, r))
+    : groupAssessments.some((g) => g.hasReturnedSupplement);
 
   // Advisory Derived Readiness (calculated strictly from item checks, advisory only)
   let derivedReadiness: CriterionEligibilityOutcome = 'undetermined';
@@ -892,7 +901,8 @@ export function evaluateApplicationDossierReview(
 
   let overallEligibility: 'pass' | 'fail' | 'undetermined' | 'eligible' | 'not_eligible' =
     'undetermined';
-  if (passedCriteriaCount === 5) {
+  const schoolBlocked = workspace.reviewStage === 'SCHOOL' && hasSupplementBlocker;
+  if (passedCriteriaCount === 5 && !schoolBlocked) {
     overallEligibility = 'pass';
   } else if (failedCriteriaCount > 0) {
     overallEligibility = 'fail';
@@ -907,7 +917,9 @@ export function evaluateApplicationDossierReview(
   const summaryLine = summaryParts.join(' · ');
 
   let verdictLine = 'Đang thẩm định';
-  if (isFullyConcluded && overallEligibility === 'pass') {
+  if (schoolBlocked) {
+    verdictLine = 'Cần xử lý yêu cầu bổ sung trước khi chốt sơ tuyển';
+  } else if (isFullyConcluded && overallEligibility === 'pass') {
     verdictLine = 'Đủ điều kiện sơ bộ (Đạt 5/5 tiêu chuẩn)';
   } else if (failedCriteriaCount > 0) {
     verdictLine = `Chưa đáp ứng đủ 5 tiêu chí (${failedCriteriaCount} tiêu chí Không đạt)`;
@@ -960,6 +972,18 @@ export function hasActiveSupplement(
 
 type WorkspaceSupplement = ApplicationReviewWorkspaceState['supplementRequests'][number];
 
+export function isWaitingSchoolSupplement(
+  workspace: ApplicationReviewWorkspaceState,
+  request: WorkspaceSupplement
+): boolean {
+  return !request.resolutionStatus &&
+    (!request.originatingReviewStage || request.originatingReviewStage === 'SCHOOL') &&
+    (!request.requestingReviewUnitId || !workspace.reviewUnitId ||
+      request.requestingReviewUnitId === workspace.reviewUnitId) &&
+    ['active', 'open'].includes(request.status) &&
+    (!request.staffStatus || request.staffStatus === 'waiting_student');
+}
+
 function matchesSchoolScope(
   applicationId: string,
   request: WorkspaceSupplement,
@@ -994,15 +1018,13 @@ export function getActiveSupplementForScope(
 ) {
   if (!workspace?.supplementRequests) return undefined;
   return workspace.supplementRequests.find((req) => {
-    if (req.staffStatus !== 'waiting_student') return false;
     if (!workspace.reviewStage || workspace.reviewStage === 'SCHOOL') {
-      if (!['active', 'open'].includes(req.status)) return false;
-      if (req.originatingReviewStage && req.originatingReviewStage !== 'SCHOOL') return false;
+      if (!isWaitingSchoolSupplement(workspace, req)) return false;
       if (!scope) return true;
       // A school recall targets one request, never the first child of a requirement.
       return matchesSchoolScope(workspace.applicationId, req, scope);
     }
-    if (req.status !== 'active') return false;
+    if (req.status !== 'active' || req.staffStatus !== 'waiting_student') return false;
     if (!scope) return true;
     if (scope.declarationId && req.declarationId) {
       return req.declarationId === scope.declarationId;
@@ -1109,8 +1131,8 @@ export function canCompleteCriterionReview(
   const hasCriterionActiveSupplement = workspace.supplementRequests.some(
     (r) =>
       r.criterionId === criterionId &&
-      r.status === 'active' &&
-      r.staffStatus === 'waiting_student'
+      (workspace.reviewStage === 'SCHOOL' ? isWaitingSchoolSupplement(workspace, r) :
+        r.status === 'active' && r.staffStatus === 'waiting_student')
   );
 
   if (hasCriterionActiveSupplement) {
@@ -1267,13 +1289,17 @@ export function canCompleteApplicationReview(
 
   const blockerReasons: string[] = [];
   if (hasActiveSupp) {
-    blockerReasons.push('Hồ sơ còn yêu cầu bổ sung đang chờ sinh viên gửi bổ sung minh chứng.');
+    const message = workspace.reviewStage === 'SCHOOL' && !hasActiveSupplement(workspace) &&
+      Object.values(dossier.criteriaResults).some(c => c.hasReturnedSupplement)
+      ? 'Đã nhận bổ sung. Vui lòng xét lại tiêu chí có phản hồi trước khi chốt.'
+      : 'Hồ sơ còn yêu cầu bổ sung đang chờ sinh viên gửi bổ sung minh chứng.';
+    blockerReasons.push(message);
     return {
       allowed: false,
       completedCriteriaCount,
       hasActiveSupplementBlocker: true,
       unreviewedItems,
-      blockerMessage: 'Hồ sơ còn yêu cầu bổ sung đang chờ sinh viên gửi bổ sung minh chứng.',
+      blockerMessage: message,
       blockerReasons,
     };
   }
