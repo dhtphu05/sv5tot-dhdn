@@ -40,6 +40,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { StudentProfileDto } from '../../entities/application/studentApplicationTypes';
+import { isBackendMode } from '../../shared/config/executionMode';
 import { ApplicationEvidence } from '../../demo/fixtures/studentApplication';
 import {
   saveEvidenceFile,
@@ -77,7 +78,10 @@ import {
 } from './whiteBirdTypes';
 import {
   getAllWhiteBirdApplications,
+  getWhiteBirdDraftError,
+  hasUnsavedWhiteBirdChanges,
   hydrateWhiteBirdStore,
+  retryWhiteBirdDraft,
   subscribeToWhiteBirdStore,
   createWhiteBirdApplication,
   updateWhiteBirdWB01,
@@ -89,7 +93,7 @@ import {
   updateWhiteBirdEvidenceMetadata,
   synthesizeTruyenLuaWb03Summary,
   validateWhiteBirdReadiness,
-  submitWhiteBirdApplication,
+  submitWhiteBirdApplicationConfirmed,
   syncApplicationWithProfile,
 } from './whiteBirdStore';
 import { CreateWhiteBirdModal } from './CreateWhiteBirdModal';
@@ -117,7 +121,7 @@ const getRequirementCompletionStatus = (
 ): { label: string; badgeClass: string } => {
   const baseClasses =
     'whitespace-nowrap shrink-0 inline-flex items-center justify-center font-bold px-2 py-0.5 rounded-full text-[10.5px]';
-  if (appStatus && appStatus !== 'draft' && appStatus !== 'supplement_returned') {
+  if (appStatus && appStatus !== 'draft' && appStatus !== 'supplement_requested') {
     return {
       label: 'Đang thẩm định',
       badgeClass: `${baseClasses} bg-[#E0F2FE] text-[#0369A1] border border-[#BAE6FD]`,
@@ -156,6 +160,9 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
   onNavigateToProfile,
 }) => {
   const [storeTick, setStoreTick] = useState(0);
+  const [isHydrating, setIsHydrating] = useState(isBackendMode);
+  const [loadError, setLoadError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [activeTab, setActiveTab] = useState<WhiteBirdPortalTabId>(initialTab);
   const [activeReqId, setActiveReqId] = useState<WhiteBirdRequirementId>(initialReqId);
   const [selectedAppId, setSelectedAppId] = useState<string>('');
@@ -169,6 +176,9 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
 
   // Evidence upload & preview state
   const [isUploading, setIsUploading] = useState(false);
+  const [isConfirmSubmitOpen, setIsConfirmSubmitOpen] = useState(false);
+  const [isSubmittingDossier, setIsSubmittingDossier] = useState(false);
+  const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [uploadTargetReqId, setUploadTargetReqId] = useState<WhiteBirdRequirementId>('WB01');
   const [previewFile, setPreviewFile] = useState<ApplicationEvidence | null>(null);
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
@@ -181,11 +191,17 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
   };
 
   useEffect(() => {
-    void hydrateWhiteBirdStore();
-    return subscribeToWhiteBirdStore(() => {
-      setStoreTick((t) => t + 1);
-    });
-  }, []);
+    let active = true;
+    const unsubscribe = subscribeToWhiteBirdStore(() => setStoreTick((t) => t + 1));
+    void hydrateWhiteBirdStore({ requireFresh: true }).then(
+      () => { if (active) setIsHydrating(false); },
+      () => { if (active) setLoadError(true); }
+    );
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [loadAttempt]);
 
   const effectiveEmail = (
     studentProfileSnapshot?.email ||
@@ -223,10 +239,20 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
   }, [userApps, selectedAppId]);
 
   useEffect(() => {
-    if (activeApp && activeApp.status === 'draft' && studentProfileSnapshot) {
+    if (!isHydrating && !loadError && activeApp?.status === 'draft' && studentProfileSnapshot) {
       syncApplicationWithProfile(activeApp.id, studentProfileSnapshot);
     }
-  }, [activeApp?.id, activeApp?.status, studentProfileSnapshot]);
+  }, [activeApp?.id, activeApp?.status, studentProfileSnapshot, isHydrating, loadError]);
+
+  useEffect(() => {
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      if (!isUploading && !isSubmittingDossier && !userApps.some((app) => hasUnsavedWhiteBirdChanges(app.id))) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warnBeforeLeaving);
+    return () => window.removeEventListener('beforeunload', warnBeforeLeaving);
+  }, [userApps, isUploading, isSubmittingDossier]);
 
   const handleWB01NominatorTypeChange = (newType: WhiteBirdNominatingUnitType) => {
     if (!activeApp) return;
@@ -307,6 +333,7 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
   };
 
   const triggerUploadForReq = (reqId: WhiteBirdRequirementId) => {
+    if (isUploading || isSubmittingDossier || isConfirmSubmitOpen) return;
     setUploadTargetReqId(reqId);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -316,7 +343,7 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
 
   const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
-    if (!files || files.length === 0 || !activeApp) return;
+    if (!files?.length || !activeApp || isUploading || isSubmittingDossier || isConfirmSubmitOpen) return;
 
     setIsUploading(true);
     try {
@@ -359,8 +386,8 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
         addWhiteBirdEvidence(activeApp.id, uploadTargetReqId, newItem);
       }
       showToast(`Đã tải lên ${files.length} tệp minh chứng cho ${uploadTargetReqId}`);
-    } catch {
-      showToast('Không thể tải lên tệp minh chứng. Vui lòng thử lại.', 'warn');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Không thể tải lên tệp minh chứng. Vui lòng thử lại.', 'warn');
     } finally {
       setIsUploading(false);
     }
@@ -370,15 +397,11 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
     reqId: WhiteBirdRequirementId,
     evidenceId: string
   ) => {
-    if (
-      !activeApp ||
-      activeApp.status === 'recognized' ||
-      activeApp.status === 'not_recognized'
-    ) {
+    if (!activeApp || isReadOnly || isUploading || isConfirmSubmitOpen) {
       return;
     }
-    await deleteEvidenceFile(evidenceId).catch(() => {});
     removeWhiteBirdEvidence(activeApp.id, reqId, evidenceId);
+    await deleteEvidenceFile(evidenceId).catch(() => {});
     showToast('Đã xóa tệp minh chứng');
   };
 
@@ -416,18 +439,14 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
     }
   };
 
-  const [isConfirmSubmitOpen, setIsConfirmSubmitOpen] = useState(false);
-  const [isSubmittingDossier, setIsSubmittingDossier] = useState(false);
-  const [submissionError, setSubmissionError] = useState<string | null>(null);
-
   const handleOpenSubmitModal = () => {
-    if (!activeApp) return;
+    if (!activeApp || isReadOnly || isUploading) return;
     setSubmissionError(null);
     setIsConfirmSubmitOpen(true);
   };
 
   const handleConfirmSubmitDossier = async () => {
-    if (!activeApp || isSubmittingDossier) return;
+    if (!activeApp || isReadOnly || isUploading) return;
     if (!readiness.canSubmit) {
       setSubmissionError(
         readiness.missingReasons[0] || 'Hồ sơ chưa hoàn thiện đủ các thành phần bắt buộc theo quy định.'
@@ -437,10 +456,8 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
     setIsSubmittingDossier(true);
     setSubmissionError(null);
     try {
-      // Short delay for visual progress feedback & anti double-click
-      await new Promise((resolve) => setTimeout(resolve, 350));
       const wasSupplement = activeApp.status === 'supplement_requested';
-      const res = submitWhiteBirdApplication(activeApp.id);
+      const res = await submitWhiteBirdApplicationConfirmed(activeApp.id);
       if (!res.success) {
         setSubmissionError(res.error || 'Chưa đủ điều kiện nộp hồ sơ, vui lòng kiểm tra lại.');
         return;
@@ -461,6 +478,22 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
 
   // Backwards compatibility alias for submit buttons
   const handleSubmitDossier = handleOpenSubmitModal;
+
+  if (loadError) {
+    return (
+      <div role="alert" className="flex flex-wrap items-center gap-3 p-6 text-sm">
+        Chưa tải được hồ sơ Cánh chim trắng từ máy chủ.
+        <Button onClick={() => {
+          setLoadError(false);
+          setIsHydrating(true);
+          setLoadAttempt((attempt) => attempt + 1);
+        }}>Tải lại</Button>
+      </div>
+    );
+  }
+  if (isHydrating) {
+    return <div role="status" className="p-6 text-sm">Đang tải hồ sơ Cánh chim trắng…</div>;
+  }
 
   // ---------------------------------------------------------------------------
   // EMPTY STATE: NO WHITE BIRD APPLICATION YET
@@ -717,8 +750,9 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
   // ---------------------------------------------------------------------------
   const categoryMeta = WHITE_BIRD_CATEGORIES[activeApp.category];
   const readiness = validateWhiteBirdReadiness(activeApp);
-  const isReadOnly =
-    activeApp.status === 'recognized' || activeApp.status === 'not_recognized';
+  const isReadOnly = isSubmittingDossier ||
+    (activeApp.status !== 'draft' && activeApp.status !== 'supplement_requested');
+  const draftError = getWhiteBirdDraftError(activeApp.id);
   const allEvidenceFiles = [
     ...activeApp.requirements.wb01.evidenceFiles.map((f) => ({ ...f, reqId: 'WB01' as const })),
     ...activeApp.requirements.wb02.evidenceFiles.map((f) => ({ ...f, reqId: 'WB02' as const })),
@@ -772,6 +806,7 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
       <input
         ref={fileInputRef}
         type="file"
+        disabled={isReadOnly || isUploading || isConfirmSubmitOpen}
         multiple
         accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx"
         onChange={handleFileInputChange}
@@ -792,6 +827,13 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
             className={toastMessage.type === 'warn' ? 'text-[#D97706]' : 'text-[#38BDF8]'}
           />
           <span>{toastMessage.text}</span>
+        </div>
+      )}
+
+      {draftError && !isSubmittingDossier && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <span>Máy chủ chưa xác nhận lưu thay đổi. {draftError}</span>
+          <Button size="sm" onClick={() => retryWhiteBirdDraft(activeApp.id)}>Lưu lại</Button>
         </div>
       )}
 
@@ -1102,6 +1144,7 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
                   type="button"
                   variant="primary"
                   onClick={handleSubmitDossier}
+                  disabled={isUploading}
                 >
                   {readiness.canSubmit ? (
                     <>
@@ -1232,6 +1275,7 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
                   variant="primary"
                   className="w-full justify-center"
                   onClick={handleSubmitDossier}
+                  disabled={isUploading}
                 >
                   {readiness.canSubmit ? (
                     <>
@@ -1250,6 +1294,8 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
                     </>
                   )}
                 </Button>
+              ) : isSubmittingDossier ? (
+                <div role="status">Đang chờ máy chủ xác nhận nộp hồ sơ…</div>
               ) : (
                 <div className="p-2.5 rounded-lg bg-[#E0F2FE] text-[#0369A1] text-[12px] font-bold text-center">
                   Hồ sơ đã được nộp ngày{' '}
@@ -4451,6 +4497,7 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
                       type="button"
                       variant="primary"
                       onClick={handleSubmitDossier}
+                      disabled={isUploading || isSubmittingDossier}
                     >
                       <Send size={15} className="mr-1.5" />
                       Xác nhận nộp hồ sơ Giải thưởng ({readiness.readyCount}/{readiness.totalRequired})
@@ -4529,7 +4576,7 @@ export const WhiteBirdPortal: React.FC<WhiteBirdPortalProps> = ({
         readiness={readiness}
         categoryMeta={categoryMeta}
         allEvidenceFilesCount={allEvidenceFiles.length}
-        onNavigateToRequirement={(reqId) => {
+        onNavigateToRequirement={isSubmittingDossier ? undefined : (reqId) => {
           setIsConfirmSubmitOpen(false);
           setActiveTab('workspace');
           setActiveReqId(reqId);

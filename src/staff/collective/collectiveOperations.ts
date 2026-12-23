@@ -8,11 +8,13 @@ import {
   StructuredMemberRecord,
 } from "../collectiveTypes";
 import { resolveSchoolReviewUnit, SchoolReviewUnitId } from "../schoolReviewTypes";
+import { isBackendMode } from "../../shared/config/executionMode";
 import {
   getStoreApps,
   saveApplicationsToStorage,
   notifyListeners,
   saveCollectiveApplication,
+  persistCollectiveSubmission,
   getCollectiveApplicationById,
 } from "./collectiveStoreCore";
 
@@ -347,7 +349,7 @@ export interface CollectiveSubmissionResult {
  * - KHÔNG qua khâu xác nhận hoặc phê duyệt của Trường
  * - Kiểm tra tính toàn vẹn và đảm bảo tính Idempotent
  */
-export function submitCollectiveDirectlyToCity(
+function prepareCollectiveSubmission(
   appId: string,
   actor: { name: string; role: string }
 ): CollectiveSubmissionResult {
@@ -457,7 +459,6 @@ export function submitCollectiveDirectlyToCity(
     ],
   };
 
-  saveCollectiveApplication(updatedApp);
   return {
     success: true,
     message: isSupplementResubmission
@@ -465,6 +466,38 @@ export function submitCollectiveDirectlyToCity(
       : 'Nộp hồ sơ trực tiếp lên cấp Đại học Đà Nẵng thành công!',
     application: updatedApp,
   };
+}
+
+export function submitCollectiveDirectlyToCity(
+  appId: string,
+  actor: { name: string; role: string }
+): CollectiveSubmissionResult {
+  if (isBackendMode()) {
+    return { success: false, message: 'Cần xác nhận nộp hồ sơ với máy chủ.' };
+  }
+  const result = prepareCollectiveSubmission(appId, actor);
+  if (result.success && result.application && !result.alreadySubmitted) {
+    saveCollectiveApplication(result.application);
+  }
+  return result;
+}
+
+export async function submitCollectiveAndConfirm(
+  appId: string,
+  actor: { name: string; role: string }
+): Promise<CollectiveSubmissionResult> {
+  if (!isBackendMode()) return submitCollectiveDirectlyToCity(appId, actor);
+  const result = prepareCollectiveSubmission(appId, actor);
+  if (!result.success || !result.application) return result;
+  if (result.alreadySubmitted) {
+    return { success: false, message: 'Hồ sơ đã đổi trạng thái. Vui lòng tải lại để kiểm tra.' };
+  }
+  try {
+    const application = await persistCollectiveSubmission(result.application);
+    return { ...result, application };
+  } catch (error) {
+    return { success: false, message: error instanceof Error ? error.message : 'Không thể nộp hồ sơ tập thể.' };
+  }
 }
 
 export function submitForUnitConfirmation(

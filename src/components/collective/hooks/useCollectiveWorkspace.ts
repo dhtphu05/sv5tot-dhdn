@@ -1,4 +1,6 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useSyncExternalStore } from 'react';
+import { hasPendingDossierWrite } from '../../../shared/api/dossierWrites';
+import { isBackendMode } from '../../../shared/config/executionMode';
 import {
   CollectiveApplication,
   CollectiveRequirementId,
@@ -9,7 +11,9 @@ import {
   updateCollectiveRequirement,
   addCollectiveEvidence,
   removeCollectiveEvidence,
-  submitCollectiveDirectlyToCity,
+  getCollectiveSaveError,
+  subscribeToCollectiveStore,
+  submitCollectiveAndConfirm,
 } from '../../../staff/collectiveStore';
 import {
   saveEvidenceFile,
@@ -35,6 +39,12 @@ export interface UseCollectiveWorkspaceProps {
   onSubmittedSuccess?: () => void;
 }
 
+export function warnBeforeLeavingCollective(event: BeforeUnloadEvent, id: string, hasLocalChanges: boolean) {
+  if (!hasLocalChanges && !hasPendingDossierWrite(`collective/${id}`) && !getCollectiveSaveError(id)) return;
+  event.preventDefault();
+  event.returnValue = true;
+}
+
 export function useCollectiveWorkspace({
   application,
   currentUserEmail = 'mai.nt@dut.udn.vn',
@@ -46,12 +56,27 @@ export function useCollectiveWorkspace({
 
   // Modals & Preview States
   const [isPreSubmitOpen, setIsPreSubmitOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submissionError, setSubmissionError] = useState('');
+  const saveError = useSyncExternalStore(
+    subscribeToCollectiveStore,
+    () => getCollectiveSaveError(application.id),
+    () => undefined
+  );
   const [isResultOpen, setIsResultOpen] = useState(false);
   const [previewFile, setPreviewFile] = useState<ApplicationEvidence | null>(null);
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadTargetReqId, setUploadTargetReqId] = useState<CollectiveRequirementId>('TT01');
+
+  useEffect(() => {
+    if (!isBackendMode()) return;
+    const warn = (event: BeforeUnloadEvent) =>
+      warnBeforeLeavingCollective(event, application.id, Boolean(editingReqId) || isUploading || isSubmitting);
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [application.id, editingReqId, isUploading, isSubmitting]);
 
   // Toast feedback
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'warn' } | null>(null);
@@ -176,7 +201,7 @@ export function useCollectiveWorkspace({
   const editingRecognitionRate = calculateRecognitionRate(tt03RecognizedCount, sharedTotalMembers);
 
   const { status } = application;
-  const isReadOnly = status === 'published' || status === 'finalized';
+  const isReadOnly = status !== 'draft' && status !== 'city_supplement_pending' && status !== 'returned_for_correction';
 
   const getStatusBadge = () => {
     switch (status) {
@@ -267,7 +292,7 @@ export function useCollectiveWorkspace({
 
     setEditingReqId(null);
     setFormErrors({});
-    showToast('Đã lưu kê khai Tiêu chuẩn TT01 (Công nhận cấp Trường)');
+    showToast('Đã cập nhật kê khai Tiêu chuẩn TT01 (Công nhận cấp Trường)');
   };
 
   const handleSaveTT02 = (e: React.FormEvent) => {
@@ -300,7 +325,7 @@ export function useCollectiveWorkspace({
 
     setEditingReqId(null);
     setFormErrors({});
-    showToast('Đã lưu kê khai Tiêu chuẩn TT02 (Tham gia phong trào)');
+    showToast('Đã cập nhật kê khai Tiêu chuẩn TT02 (Tham gia phong trào)');
   };
 
   const handleSaveTT03 = (e: React.FormEvent) => {
@@ -329,7 +354,7 @@ export function useCollectiveWorkspace({
 
     setEditingReqId(null);
     setFormErrors({});
-    showToast('Đã lưu kê khai Tiêu chuẩn TT03 (Thành viên đạt SV5T cấp Trường)');
+    showToast('Đã cập nhật kê khai Tiêu chuẩn TT03 (Thành viên đạt SV5T cấp Trường)');
   };
 
   const handleSaveTT04 = (e: React.FormEvent) => {
@@ -358,7 +383,7 @@ export function useCollectiveWorkspace({
 
     setEditingReqId(null);
     setFormErrors({});
-    showToast('Đã lưu kê khai Tiêu chuẩn TT04 (Chấp hành quy chế & kỷ luật)');
+    showToast('Đã cập nhật kê khai Tiêu chuẩn TT04 (Chấp hành quy chế & kỷ luật)');
   };
 
   const handleTriggerUpload = (reqId: CollectiveRequirementId) => {
@@ -425,7 +450,8 @@ export function useCollectiveWorkspace({
   };
 
   const handleDeleteEvidence = async (reqId: CollectiveRequirementId, fileId: string) => {
-    if (isReadOnly) return;
+    if (isReadOnly || isUploading) return;
+    setIsUploading(true);
     try {
       await deleteEvidenceFile(fileId);
       removeCollectiveEvidence(application.id, reqId, fileId);
@@ -433,6 +459,8 @@ export function useCollectiveWorkspace({
     } catch (err) {
       console.error('Error deleting file:', err);
       showToast('Không thể xóa tệp minh chứng', 'warn');
+    } finally {
+      setIsUploading(false);
     }
   };
 
@@ -470,16 +498,30 @@ export function useCollectiveWorkspace({
     }
   };
 
-  const handleConfirmSubmit = () => {
+  const handleOpenPreSubmit = () => {
+    if (isUploading) return showToast('Vui lòng chờ cập nhật minh chứng hoàn tất.', 'warn');
+    if (editingReqId) return showToast('Vui lòng lưu hoặc hủy thay đổi trước khi nộp.', 'warn');
+    setSubmissionError('');
+    setIsPreSubmitOpen(true);
+  };
+
+  const handleConfirmSubmit = async () => {
+    if (isSubmitting || isUploading || isReadOnly) return;
+    setIsSubmitting(true);
+    setSubmissionError('');
     const isResubmittingSupplement =
       application.status === 'city_supplement_pending' ||
       application.status === 'returned_for_correction';
-    const result = submitCollectiveDirectlyToCity(application.id, {
-      name: application.preparedByUserName || 'Đại diện tập thể',
-      role: application.representative?.position || 'Đại diện tập thể',
-    });
+    try {
+      const result = await submitCollectiveAndConfirm(application.id, {
+        name: application.preparedByUserName || 'Đại diện tập thể',
+        role: application.representative?.position || 'Đại diện tập thể',
+      });
+      if (!result.success || !result.application) {
+        setSubmissionError(result.message || 'Không thể nộp hồ sơ');
+        return;
+      }
 
-    if (result.success && result.application) {
       setIsPreSubmitOpen(false);
       showToast(
         isResubmittingSupplement
@@ -492,8 +534,10 @@ export function useCollectiveWorkspace({
       if (onSubmittedSuccess) {
         onSubmittedSuccess();
       }
-    } else {
-      showToast(result.message || 'Không thể nộp hồ sơ', 'warn');
+    } catch (error) {
+      setSubmissionError(error instanceof Error ? error.message : 'Không thể nộp hồ sơ.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -514,6 +558,10 @@ export function useCollectiveWorkspace({
     editingReqId,
     isPreSubmitOpen,
     setIsPreSubmitOpen,
+    handleOpenPreSubmit,
+    isSubmitting,
+    submissionError,
+    saveError,
     isResultOpen,
     setIsResultOpen,
     previewFile,

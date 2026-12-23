@@ -24,6 +24,7 @@ import {
 } from '../../staff/collectiveTypes';
 import {
   getCollectiveApplicationById,
+  saveCollectiveApplication,
   subscribeToCollectiveStore,
 } from '../../staff/collectiveStore';
 import { CollectivePreSubmitDialog } from '../../features/collective-submission';
@@ -79,6 +80,10 @@ export const CollectiveWorkspace: React.FC<CollectiveWorkspaceProps> = ({
     editingReqId,
     isPreSubmitOpen,
     setIsPreSubmitOpen,
+    handleOpenPreSubmit,
+    isSubmitting,
+    submissionError,
+    saveError,
     isResultOpen,
     setIsResultOpen,
     previewFile,
@@ -193,8 +198,17 @@ export const CollectiveWorkspace: React.FC<CollectiveWorkspaceProps> = ({
         statusBadge={statusBadge}
         onBackToList={onBackToList}
         onOpenResult={() => setIsResultOpen(true)}
-        onOpenPreSubmit={() => setIsPreSubmitOpen(true)}
+        onOpenPreSubmit={handleOpenPreSubmit}
       />
+
+      {saveError && !isReadOnly && (
+        <div role="alert" className="flex items-center justify-between gap-3 bg-red-50 px-6 py-3 text-sm text-red-800">
+          <span>Máy chủ chưa xác nhận lưu thay đổi. {saveError} Vui lòng giữ trang này mở và thử lại.</span>
+          <Button type="button" size="sm" disabled={isSubmitting} onClick={() => saveCollectiveApplication(currentApp)}>
+            Thử lưu lại
+          </Button>
+        </div>
+      )}
 
       {/* Active Supplement Request Banner */}
       {(status === 'city_supplement_pending' ||
@@ -434,6 +448,8 @@ export const CollectiveWorkspace: React.FC<CollectiveWorkspaceProps> = ({
         onClose={() => setIsPreSubmitOpen(false)}
         application={currentApp}
         onConfirmSubmit={handleConfirmSubmit}
+        isSubmitting={isSubmitting}
+        submissionError={submissionError}
         onSelectRequirement={(reqId) => {
           setActiveReqId(reqId);
           setIsPreSubmitOpen(false);

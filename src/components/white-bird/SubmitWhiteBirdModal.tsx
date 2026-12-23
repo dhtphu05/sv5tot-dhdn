@@ -502,17 +502,17 @@ export const SubmitWhiteBirdModal: React.FC<SubmitWhiteBirdModalProps> = ({
             </ol>
           </div>
 
-          {/* Error Message Alert (if submission failed) */}
-          {submissionError && (
-            <div className="p-3 rounded-[9px] bg-red-50 border border-red-200 text-red-700 text-[12px] flex items-start gap-2">
-              <AlertCircle size={15} className="text-red-500 shrink-0 mt-0.5" />
-              <div>
-                <strong className="block">Không thể nộp hồ sơ:</strong>
-                {submissionError}
-              </div>
-            </div>
-          )}
         </div>
+
+        {submissionError && (
+          <div role="alert" className="p-3 bg-red-50 border-t border-red-200 text-red-700 text-[13px] flex items-start gap-2">
+            <AlertCircle size={15} className="text-red-500 shrink-0 mt-0.5" />
+            <div>
+              <strong className="block">Chưa xác nhận nộp hồ sơ</strong>
+              {submissionError}
+            </div>
+          </div>
+        )}
 
         {/* Fixed Footer Actions */}
         <div className="px-5 sm:px-6 py-3.5 border-t border-[#E2EEF6] bg-[#F8FAFC] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">

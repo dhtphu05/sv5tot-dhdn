@@ -29,6 +29,8 @@ export interface CollectivePreSubmitDialogProps {
   onClose: () => void;
   application: CollectiveApplication;
   onConfirmSubmit: () => void;
+  isSubmitting?: boolean;
+  submissionError?: string;
   onSelectRequirement?: (reqId: 'TT01' | 'TT02' | 'TT03' | 'TT04') => void;
 }
 
@@ -37,6 +39,8 @@ export const CollectivePreSubmitDialog: React.FC<CollectivePreSubmitDialogProps>
   onClose,
   application,
   onConfirmSubmit,
+  isSubmitting,
+  submissionError,
   onSelectRequirement,
 }) => {
   if (!isOpen) return null;
@@ -115,6 +119,7 @@ export const CollectivePreSubmitDialog: React.FC<CollectivePreSubmitDialogProps>
           </div>
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={onClose}
             className="p-1.5 rounded-[6px] text-[#728391] hover:text-[#172A3A] hover:bg-[#EEF4F8] transition-colors cursor-pointer"
           >
@@ -254,7 +259,7 @@ export const CollectivePreSubmitDialog: React.FC<CollectivePreSubmitDialogProps>
                   <div
                     key={i}
                     onClick={() => {
-                      if (onSelectRequirement) {
+                      if (!isSubmitting && onSelectRequirement) {
                         onSelectRequirement(w.reqId);
                         onClose();
                       }
@@ -273,18 +278,24 @@ export const CollectivePreSubmitDialog: React.FC<CollectivePreSubmitDialogProps>
         </div>
 
         {/* Footer */}
+        {submissionError && (
+          <div role="alert" className="bg-red-50 px-6 py-3 text-sm text-red-800">
+            Chưa xác nhận được việc nộp hồ sơ. {submissionError}
+          </div>
+        )}
         <div className="px-6 py-4 bg-[#F8FBFD] border-t border-[#DCE7EE] flex items-center justify-between gap-3">
-          <Button type="button" variant="quiet" onClick={onClose}>
+          <Button type="button" variant="quiet" disabled={isSubmitting} onClick={onClose}>
             Quay lại
           </Button>
           <Button
             type="button"
             variant="primary"
             onClick={onConfirmSubmit}
+            isLoading={isSubmitting}
             className="gap-1.5"
           >
-            <Send size={15} />
-            <span>Xác nhận nộp hồ sơ</span>
+            {!isSubmitting && <Send size={15} />}
+            <span>{isSubmitting ? 'Đang gửi hồ sơ…' : 'Xác nhận nộp hồ sơ'}</span>
           </Button>
         </div>
       </div>

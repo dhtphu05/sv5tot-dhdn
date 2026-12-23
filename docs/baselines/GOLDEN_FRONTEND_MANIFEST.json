@@ -1,8 +1,8 @@
 {
   "baselineName": "5TOT_DANANG_GOLDEN_FRONTEND_S487A_R3",
   "version": "2.0.0",
-  "createdAt": "2026-12-23T13:11:12.114Z",
-  "totalProtectedFiles": 569,
+  "createdAt": "2026-12-23T13:45:54.001Z",
+  "totalProtectedFiles": 574,
   "files": [
     {
       "path": "index.html",
@@ -561,13 +561,13 @@
     },
     {
       "path": "src/components/collective/CollectivePortal.tsx",
-      "sizeBytes": 27656,
-      "sha256": "856b1d6fce6be04196cb04a1428cd689c0c46c906c5cb79ba0c8a339f82225d1"
+      "sizeBytes": 28880,
+      "sha256": "2c584452b7d4a8bf55f7b2fa2e89b6cf9e266e55a58844c01f5212c35029897b"
     },
     {
       "path": "src/components/collective/CollectivePreSubmitDialog.tsx",
-      "sizeBytes": 12996,
-      "sha256": "9bac62b401dce6cf013203972218babf36f01be7f50e67a725aa9251f4709010"
+      "sizeBytes": 13485,
+      "sha256": "6f686825f9a80133c27adae6ebe05a16cdba6893877557f6fb50ff758de8f0f9"
     },
     {
       "path": "src/components/collective/CollectiveResultModal.tsx",
@@ -576,8 +576,8 @@
     },
     {
       "path": "src/components/collective/CollectiveWorkspace.tsx",
-      "sizeBytes": 18778,
-      "sha256": "63ea459014aa79a86f1426ecffe5b50aa80bd7d8991bb8d188a72d6c84f1af7d"
+      "sizeBytes": 19436,
+      "sha256": "a2bb71d3e54de34eb5beda5875b58fc8db24172b135223877b3e67642b1d8795"
     },
     {
       "path": "src/components/collective/CreateCollectiveModal.tsx",
@@ -626,8 +626,8 @@
     },
     {
       "path": "src/components/collective/hooks/useCollectiveWorkspace.ts",
-      "sizeBytes": 21953,
-      "sha256": "8a0acdaf454ea02dd3e573aa7824e8007f84daf17963e29a7dedccadd5024d7b"
+      "sizeBytes": 24007,
+      "sha256": "25a6b92971b3892be7b1e1cb3f411fab7e404a56d3d38b03994cd34679151a6b"
     },
     {
       "path": "src/components/collective/portal/CollectiveAccountTab.tsx",
@@ -1201,18 +1201,18 @@
     },
     {
       "path": "src/components/white-bird/SubmitWhiteBirdModal.tsx",
-      "sizeBytes": 27350,
-      "sha256": "2a55bbf22ec0dd2e25c52de2b6b34d1e6f1a7abea3daaa1b9ae704eeed52ecfb"
+      "sizeBytes": 27277,
+      "sha256": "856f27c0e9a58f1f9e4fc6ac4e26dfd7753b52197f566cc88e225dd374bf2d52"
     },
     {
       "path": "src/components/white-bird/WhiteBirdPortal.tsx",
-      "sizeBytes": 260929,
-      "sha256": "db2641d34fdf50cea30a1215c0e3d86e58370eecf08e5ca714a99fbaae235845"
+      "sizeBytes": 263432,
+      "sha256": "a4678b0a9540bcb6af722f3cb1a5231eb51edd5416ddf780806e18d72034e1d1"
     },
     {
       "path": "src/components/white-bird/whiteBirdStore.ts",
-      "sizeBytes": 32733,
-      "sha256": "892546aa5f443025b18c1e30ae972783b1029eb70d471b162215a6e3207b912f"
+      "sizeBytes": 37840,
+      "sha256": "35e63f225ecc42aa1dd836d51217acc862310c191f3abe8ff7c945b864659cd7"
     },
     {
       "path": "src/components/white-bird/whiteBirdTypes.ts",
@@ -1541,8 +1541,8 @@
     },
     {
       "path": "src/features/collective-submission/index.ts",
-      "sizeBytes": 407,
-      "sha256": "198228e6a370293d9ac0640ec04065b1a5ddc23cbc0c7d9ad36a95cff57a7c4b"
+      "sizeBytes": 437,
+      "sha256": "72e5aea9bd4b1cfdd2e87ad3854d912fa1a0f94f244fc55d4ae1bff9a349c835"
     },
     {
       "path": "src/features/committee-decision/index.ts",
@@ -1715,6 +1715,11 @@
       "sha256": "aa463efea881cd6e2352893dbc629b806324deb83b271632b44b0039215c5de0"
     },
     {
+      "path": "src/shared/api/dossierWrites.ts",
+      "sizeBytes": 1241,
+      "sha256": "e40494f08e3bada5b5fd2a706806408d224db08e8f1c92f0854094cd8a541a49"
+    },
+    {
       "path": "src/shared/api/httpClient.ts",
       "sizeBytes": 7147,
       "sha256": "d4aaba6914fb755c2a810173abee103c301f255196e02aa9132b671f5d816d62"
@@ -1841,8 +1846,8 @@
     },
     {
       "path": "src/staff/collective/collectiveOperations.ts",
-      "sizeBytes": 20269,
-      "sha256": "dcf7fd07c85e690e98abfef4b80e08ee62f20d12ae6c29ac7b1bdc0ce3106d33"
+      "sizeBytes": 21565,
+      "sha256": "7ff23460a683297e45cf27c5f7728022bdf8efe8ddd5c1dcc93e3b7944c7510c"
     },
     {
       "path": "src/staff/collective/collectiveReviewOperations.ts",
@@ -1851,8 +1856,8 @@
     },
     {
       "path": "src/staff/collective/collectiveStoreCore.ts",
-      "sizeBytes": 8018,
-      "sha256": "f34dd6dc42f1552231437a2132f0c373e99f8ffd86f3f1e7f6d3bf7afc0fb82d"
+      "sizeBytes": 11457,
+      "sha256": "8bd562e334d17f4ee4c3d1b2fa512a44dd17ac1213a99b5b95f1896ab81ccb88"
     },
     {
       "path": "src/staff/collectiveStore.ts",
@@ -2281,8 +2286,8 @@
     },
     {
       "path": "src/staff/demoEvidenceStorage.ts",
-      "sizeBytes": 21984,
-      "sha256": "cad95d01a9591794835ace6ab11f06a38eee053c04536131b8f0599cfa34ece3"
+      "sizeBytes": 21715,
+      "sha256": "2415516b5384937b3c49cb6d5abdb24ec2b38e676c12c12dc0f8edb1e7cdd462"
     },
     {
       "path": "src/staff/export/exportDataTransform.ts",
@@ -2480,9 +2485,19 @@
       "sha256": "5c0b576500dd9ad70f27ccec2283661ed5ed47f511381c8b5a96d1a7d84fb035"
     },
     {
+      "path": "src/test/collectiveConfirmedSubmission.test.ts",
+      "sizeBytes": 9709,
+      "sha256": "842085b2149ecd8c0848049fd6f833651a90e01fc5b24c6254ce40b8cc250c0e"
+    },
+    {
       "path": "src/test/collectiveOfficerReview.test.ts",
       "sizeBytes": 14686,
       "sha256": "dabef57dda6739a467e91d578ada893781328fc3ae8c35ddcd45f86d333c0197"
+    },
+    {
+      "path": "src/test/collectiveUploadConfirmation.test.ts",
+      "sizeBytes": 1950,
+      "sha256": "6a04211f356761b551aa6ea1d2ea25b2874db9c7b479596c4a89be11efec16b8"
     },
     {
       "path": "src/test/collectiveWorkflow.test.ts",
@@ -2493,6 +2508,11 @@
       "path": "src/test/criteriaCompliance.test.ts",
       "sizeBytes": 16467,
       "sha256": "ce1b581d6d497934650778afb29f29240c9b126af2610aa3e0d519e4dff65f16"
+    },
+    {
+      "path": "src/test/dossierWrites.test.ts",
+      "sizeBytes": 1849,
+      "sha256": "cb5109d77c2d64e1c6311dc46a6579a15245f1481aa818169dfd7fdc19c757ba"
     },
     {
       "path": "src/test/dual-mode-backend.test.ts",
@@ -2673,6 +2693,11 @@
       "path": "src/test/uxS5InlineReview.test.ts",
       "sizeBytes": 12468,
       "sha256": "5ca6ab4c1f4f81e766b54d05a89fedfa1dbd885ada7eb1cd032ce4275ca6ecbc"
+    },
+    {
+      "path": "src/test/whiteBirdConfirmedSubmission.test.ts",
+      "sizeBytes": 9809,
+      "sha256": "a25c79c6bcba21307441149760cc10b3116865b81134e31ac7f9e1b1ff98666c"
     },
     {
       "path": "src/test/whiteBirdSubmissionRegression.test.ts",
